@@ -13,8 +13,8 @@ cat > "$base/Contents/Info.plist" <<'XML'
 <key>CFBundleIdentifier</key><string>local.taiyiyuan.prototype</string>
 <key>CFBundleExecutable</key><string>Tai</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>4</string>
-<key>CFBundleShortVersionString</key><string>0.3</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.4</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleIconFile</key><string>TiDoctor.icns</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -29,7 +29,7 @@ if [[ -d /Library/Developer/CommandLineTools/SDKs/MacOSX14.4.sdk && "$SDKROOT" =
     printf '{"version":0,"roots":[{"type":"file","name":"/Library/Developer/CommandLineTools/usr/include/swift/module.modulemap","external-contents":"%s/empty.modulemap"}]}' "$work" > "$work/overlay.json"
     overlay=(-vfsoverlay "$work/overlay.json")
 fi
-swiftc ${overlay[@]+"${overlay[@]}"} -module-cache-path /private/tmp/tai-swift-cache -parse-as-library Tai.swift Media.swift Monitor.swift Settings.swift Consultation.swift Scope.swift Disk.swift History.swift Checks.swift -o "$base/Contents/MacOS/Tai"
+swiftc ${overlay[@]+"${overlay[@]}"} -module-cache-path /private/tmp/tai-swift-cache -parse-as-library Tai.swift Media.swift Monitor.swift Settings.swift Consultation.swift Scope.swift Disk.swift History.swift Checks.swift Qwen.swift -o "$base/Contents/MacOS/Tai"
 cp ../designs/{logo,taiyi,gourd}.png "$base/Contents/Resources/"
 icons="$work/Tai.iconset"
 swift ${overlay[@]+"${overlay[@]}"} -module-cache-path /private/tmp/tai-swift-cache Icon.swift "$icons" "$base/Contents/Resources"

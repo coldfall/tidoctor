@@ -63,3 +63,16 @@ import Foundation
     precondition(records.count==2 && records[1].turns.last!.result.contains("未归类"))
     print("Verified cancellation, live scan across conversations and archived result")
 }
+
+func verifyQwen() async {
+    let test=Qwen.redact("token=abc sk-example user@example.org 10.0.0.1 /Users/example/folder")
+    precondition(!test.contains("example") && !test.contains("abc") && !test.contains("10.0"))
+    let start=Date()
+    do {
+        let reply=try await Qwen.consult("我的电脑有哪些地方可以清理空间？",route:.disk,status:"",
+            fixture:"系统盘 200 GB，已用 170 GB，可用 30 GB。下载 12 GB，用户缓存 3 GB，用户日志 0 GB，Xcode 构建缓存 0 GB，其他及未归类 155 GB。")
+        print(reply.tool ?? "no tool",reply.input,reply.output,Date().timeIntervalSince(start),reply.text)
+        if reply.tool != "disk_summary" {exit(1)}
+    } catch Qwen.Failure.http(let code) {print("HTTP",code);exit(1)}
+    catch {print("Qwen test failed",type(of:error),(error as NSError).code);exit(1)}
+}
