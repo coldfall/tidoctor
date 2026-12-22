@@ -49,22 +49,22 @@ struct Record: Identifiable, Codable {
     @Published var execute = false
     @Published var scanning:UUID?
     @Published var historyError=""
-    private var archive:HistoryStore?
+    private(set) var archive:HistoryStore?
     private var scanTask:Task<Void,Never>?
     func restore(_ store:HistoryStore) {
-        do {records=try store.load();archive=store}
+        do {records=try store.load();archive=store;monitor.store=store;historyError=""}
         catch {archive=nil;historyError="历史读取失败，已暂停保存以保护原文件。"}
     }
-    func save() {
+    func save(_ session:Consultation) {
         guard let archive else{return}
-        do {try archive.save(records);historyError=""}
+        do {try archive.save(session);historyError=""}
         catch {historyError="问诊记录保存失败，近期内容可能丢失。"}
     }
     func clearRecords() {
         guard !records.isEmpty else{return}
-        do {try archive?.save([])}
+        do {try archive?.clearHistory()}
         catch {historyError="清空失败，请检查存储权限。";return}
-        stopScan()
+        scanTask?.cancel();scanTask=nil;scanning=nil
         records=[];thread=[];execute=false;historyError=""
     }
     @Published var records = [Consultation]()
@@ -95,7 +95,7 @@ struct Record: Identifiable, Codable {
         let session=Consultation(first:thread.first ?? r,turns:thread)
         records.removeAll{$0.id==session.id}
         records.insert(session,at:0)
-        save()
+        save(session)
     }
     func resume(_ session:Consultation) {
         thread=session.turns
@@ -131,6 +131,9 @@ struct Record: Identifiable, Codable {
         else {question += (question.isEmpty ? "" : " ") + text}
         editor?.window?.makeFirstResponder(editor)
     }
+    func wantsHistory(_ q:String) -> Bool {
+        ["历史","过去","上周","昨天","昨日","前天","趋势","近七天","近7天","最近一周","最近七天","最近7天","上个月"].contains(where:q.contains)
+    }
     func check(_ input:String) {
         let q = input.trimmingCharacters(in:.whitespacesAndNewlines)
         let route=ComputerScope.route(q,attached:!draft.isEmpty,previous:thread.last?.tool)
@@ -144,6 +147,12 @@ struct Record: Identifiable, Codable {
         }
         if model==Qwen.label {
             startCloud(q,route:route)
+            return
+        }
+        if wantsHistory(q) && (route == .performance || route == .disk) {
+            tool = route == .disk ? .disk:.slow
+            let trend=(try? archive?.trend()) ?? ""
+            record(q,trend.isEmpty ? "暂时还没有往日采样汇总。":"最近七个有采样的往日汇总（仅含实际监测时段）\n"+trend)
             return
         }
         if route == .disk && (q.contains("还剩") || q.contains("还有多少空间") || q.contains("剩余空间")) {
@@ -200,11 +209,17 @@ struct Record: Identifiable, Codable {
         guard let id=thread.last?.id else{return}
         scanning=id
         let status=summary
+        let historical=wantsHistory(q) && (route == .performance || route == .disk)
+        let trend=historical ? ((try? archive?.trend()) ?? ""):nil
+        let started=Date()
         scanTask=Task {
             let message:String
             do {
-                let reply=try await Qwen.consult(q,route:route,status:status)
-                let source=reply.tool==nil ? "未调用本机工具":reply.tool=="disk_summary" ? "已读取目录占用摘要":"已读取系统指标"
+                let reply=try await Qwen.consult(q,route:route,status:status,trend:trend)
+                guard scanning==id,!Task.isCancelled else{return}
+                do {try archive?.usage(id,reply,Date().timeIntervalSince(started))}
+                catch {monitor.storageError=true}
+                let source=reply.tool==nil ? "未调用本机工具":reply.tool=="disk_summary" ? "已读取目录占用摘要":reply.tool=="daily_metrics" ? "已读取历史指标汇总":"已读取系统指标"
                 message=reply.text.replacingOccurrences(of:"**",with:"")+"\n\n"+source+" · "+String(reply.input+reply.output)+" Token"
             } catch Qwen.Failure.config {
                 message="未找到有效的本地百炼配置，请检查项目 source 目录下的密钥 CSV。"
@@ -228,7 +243,11 @@ struct Record: Identifiable, Codable {
         let task=Task.detached(priority:.utility){ DiskReport.scan() }
         scanTask=Task {
             let result=await withTaskCancellationHandler(operation:{await task.value},onCancel:{task.cancel()})
-            if !Task.isCancelled && scanning==id {completeScan(id,result.summary)}
+            if !Task.isCancelled && scanning==id {
+                do {try archive?.snapshot("disk",HistoryStore.json(result),changedOnly:false)}
+                catch {monitor.storageError=true}
+                completeScan(id,result.summary)
+            }
         }
     }
     func stopScan() {
@@ -243,7 +262,7 @@ struct Record: Identifiable, Codable {
         turns[j].result=message
         records[i]=Consultation(first:turns[0],turns:turns)
         if thread.first?.id==turns[0].id {thread=turns}
-        save()
+        save(records[i])
     }
 }
 
@@ -455,16 +474,23 @@ struct MainView:View {
                 Text(s.execute ? "试用版暂不执行文件操作":"只读检查，不修改文件")
                     .foregroundColor(s.execute ? danger:ink.opacity(0.75)).font(.system(size:13,weight:.medium))
                 Spacer()
-                Text(s.model==Qwen.label ? "百炼北京 · 发送本次问题和按需统计摘要，请勿输入敏感信息":"文字问诊存于本机 · 附件仅预览").foregroundStyle(.secondary).font(.caption)
+                Text(s.model==Qwen.label ? "百炼北京 · 发送本次问题及按需统计（含历史指标），请勿输入隐私":"文字问诊存于本机 · 附件仅预览").foregroundStyle(.secondary).font(.caption)
             }.padding(.horizontal,2)
         }.padding(.horizontal,38).padding(.bottom,22).frame(maxWidth:980)
+    }
+    @State private var query=""
+    private var filtered:[Consultation] {
+        if query.isEmpty {return s.records}
+        if let ids=try? s.archive?.matching(query) {return s.records.filter{ids.contains($0.id.uuidString)}}
+        return s.records.filter{$0.title.localizedCaseInsensitiveContains(query)}
     }
     @State private var confirmClear=false
     var logs:some View {
         VStack(alignment:.leading){
             Text("问诊记录").font(.title.bold())
+            TextField("搜索标题、问题和回复",text:$query).textFieldStyle(.roundedBorder)
             HStack {
-                Text("文字仅保存在这台 Mac 上，附件退出后清空。").foregroundStyle(.secondary)
+                Text("文字问诊存入本机电脑档案，附件退出后清空。").foregroundStyle(.secondary)
                 Spacer()
                 Button("清空记录"){confirmClear=true}.disabled(s.records.isEmpty)
                     .alert("清空所有问诊记录？",isPresented:$confirmClear){
@@ -473,7 +499,7 @@ struct MainView:View {
                     } message:{Text("将删除本机问诊历史和当前对话，无法撤销。")}
             }
             ScrollView{
-                ForEach(s.records){r in
+                ForEach(filtered){r in
                     Button {
                         s.resume(r)
                     } label:{
@@ -502,7 +528,7 @@ struct MainView:View {
                 else if s.page==1 {
                     MonitorView(insert:s.insertReport,m:s.monitor)
                 } else if s.page==2 {logs}
-                else {Preferences()}
+                else {Preferences(s:s)}
             }
         }.foregroundStyle(ink).tint(jade).preferredColorScheme(.light).ignoresSafeArea()
          .sheet(item:$s.preview){PreviewPane(item:$0)}
@@ -696,7 +722,7 @@ struct MainView:View {
             print("Verified",view.bounds);exit(0)
         }
         s.restore(.local)
-        s.monitor.start()
+        if s.archive != nil {s.monitor.start()} else {s.monitor.storageError=true}
         if CommandLine.arguments.contains("--monitor"){s.page=1}
         item=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         let icon=NSImage(named:"MenuTemplate")
@@ -734,6 +760,9 @@ struct MainView:View {
 }
 @main struct Entry {
     @MainActor static func main(){
+        if CommandLine.arguments.contains("--test-archive") {
+            do {try verifyArchive();return} catch {print("Archive check failed",error);exit(1)}
+        }
         if CommandLine.arguments.contains("--test-qwen") {
             Task {await verifyQwen();exit(0)}
             dispatchMain()

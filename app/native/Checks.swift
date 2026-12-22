@@ -4,7 +4,7 @@ import Foundation
     let fm=FileManager.default
     let dir=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer {try? fm.removeItem(at:dir)}
-    let store=HistoryStore(url:dir.appendingPathComponent("Private/history.json"))
+    let store=HistoryStore(url:dir.appendingPathComponent("Private/tidoctor.sqlite"))
     let first=StateModel()
     first.restore(store)
     first.check("我的电脑有哪些地方可以清理空间？")
@@ -19,11 +19,12 @@ import Foundation
     let empty=try! store.load()
     precondition(empty.isEmpty && again.thread.isEmpty)
     let broken=Data("broken".utf8)
-    try! broken.write(to:store.url)
+    let damaged=HistoryStore(url:dir.appendingPathComponent("damaged.sqlite"))
+    try! broken.write(to:damaged.url)
     let degraded=StateModel()
-    degraded.restore(store)
+    degraded.restore(damaged)
     degraded.check("电脑为什么卡？")
-    let unchanged=try! Data(contentsOf:store.url)
+    let unchanged=try! Data(contentsOf:damaged.url)
     precondition(!degraded.historyError.isEmpty && unchanged==broken)
 
     let downloads=dir.appendingPathComponent("Downloads")
@@ -44,7 +45,7 @@ import Foundation
 @MainActor func verifyLiveScan() async {
     let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer {try? FileManager.default.removeItem(at:dir)}
-    let store=HistoryStore(url:dir.appendingPathComponent("history.json"))
+    let store=HistoryStore(url:dir.appendingPathComponent("tidoctor.sqlite"))
     let state=StateModel()
     state.restore(store)
     state.check("哪些文件能清理？")
@@ -75,4 +76,61 @@ func verifyQwen() async {
         if reply.tool != "disk_summary" {exit(1)}
     } catch Qwen.Failure.http(let code) {print("HTTP",code);exit(1)}
     catch {print("Qwen test failed",type(of:error),(error as NSError).code);exit(1)}
+}
+
+@MainActor func verifyArchive() throws {
+    let fm=FileManager.default
+    let dir=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer {try? fm.removeItem(at:dir)}
+    let old=dir.appendingPathComponent("old")
+    let monitor=old.appendingPathComponent("Monitor")
+    let history=old.appendingPathComponent("Consultations/history.json")
+    try fm.createDirectory(at:monitor,withIntermediateDirectories:true)
+    try fm.createDirectory(at:history.deletingLastPathComponent(),withIntermediateDirectories:true)
+    let session=Record(tool:.disk,title:"查微信缓存",result:"只读检测成功",files:[])
+    try JSONEncoder().encode([[session]]).write(to:history)
+    let past=Reading(time:Date().addingTimeInterval(-40*86400),cpu:77,ram:67,free:300,total:500)
+    let now=Reading(time:Date(),cpu:12,ram:nil,free:100,total:500)
+    let lines=try [past,now].map{try HistoryStore.json($0)}.joined(separator:"\n")
+    try Data(lines.utf8).write(to:monitor.appendingPathComponent("1.jsonl"))
+    let event=MonitorEvent(time:Date(),text:"验证",warning:true)
+    let events=monitor.appendingPathComponent("events.json")
+    try Data("bad".utf8).write(to:events)
+    let url=dir.appendingPathComponent("new/tidoctor.sqlite")
+    let db=HistoryStore(url:url,legacy:old)
+    do {_=try db.load();preconditionFailure()} catch {}
+    try JSONEncoder().encode([event]).write(to:events)
+    let loaded=try db.load()
+    precondition(loaded.count==1 && loaded[0].id==session.id)
+    let small=try db.matching("微信"),large=try db.matching("只读检测")
+    precondition(small.count==1 && large==small)
+    let current=try db.recent()
+    precondition(current.0.count==1 && current.0[0].ram==nil && current.1.first?.id==event.id)
+    try db.maintain()
+    try db.maintain()
+    let trend=try db.trend()
+    precondition(trend.contains("77"))
+    try db.snapshot("software","{}");try db.snapshot("software","{}")
+    try db.note("保留工作资料")
+    let before=try db.stats()
+    precondition(before.contains("采样 1 条") && before.contains("快照 1 份"))
+    let backup=dir.appendingPathComponent("backup.sqlite")
+    try db.export(to:backup)
+    try db.clearHistory()
+    let reopened=HistoryStore(url:url,legacy:old)
+    let after=try reopened.load()
+    precondition(after.isEmpty && fm.fileExists(atPath:history.path))
+    try db.erase()
+    try db.importArchive(backup)
+    let restored=try db.stats(),note=try db.note(),hits=try db.matching("微信缓存")
+    precondition(before==restored && note=="保留工作资料" && hits==small)
+    do {try db.importArchive(events);preconditionFailure()}catch {}
+    let state=StateModel()
+    state.restore(db)
+    state.check("昨天CPU占用高吗？")
+    precondition(state.thread.last?.result.contains("77")==true)
+    try db.importArchive(backup)
+    let intact=try db.stats()
+    precondition(intact==before)
+    print("Verified SQLite rollback, restart, Chinese FTS, retention, snapshots, export, erase and import")
 }

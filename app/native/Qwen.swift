@@ -46,13 +46,13 @@ enum Qwen {
         return result
     }
 
-    static func consult(_ question:String,route:ComputerScope,status:String,fixture:String?=nil) async throws -> Answer {
+    static func consult(_ question:String,route:ComputerScope,status:String,trend:String?=nil,fixture:String?=nil) async throws -> Answer {
         let (url,key)=try credentials()
         let session=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
         defer {session.invalidateAndCancel()}
         let disk=route == .disk
-        let name=disk ? "disk_summary":"system_status"
-        let function:JSON=["name":name,"description":disk ? "获取本机系统盘总量、可用、未归类及四类目录占用摘要":"获取本机 CPU、内存占用和磁盘可用空间",
+        let name=trend != nil ? "daily_metrics":disk ? "disk_summary":"system_status"
+        let function:JSON=["name":name,"description":trend != nil ? "获取最近七个有采样的往日 CPU、内存和磁盘每日汇总，仅覆盖实际采样时段":disk ? "获取本机系统盘总量、可用、未归类及四类目录占用摘要":"获取本机 CPU、内存占用和磁盘可用空间",
                            "parameters":["type":"object","properties":JSON(),"additionalProperties":false] as JSON]
         let rules="""
         你是钛医院的钛医，自称老夫，称用户您。只回答 Mac 电脑管理、故障排查和硬件问题。其他请求只回答：\(ComputerScope.message)
@@ -90,6 +90,7 @@ enum Qwen {
             try Task.checkCancellation()
             let evidence:String
             if let fixture {evidence=fixture}
+            else if let trend {evidence=trend.isEmpty ? "没有历史采样汇总":trend}
             else if disk {
                 let report=DiskReport.scan()
                 evidence=report.summary.components(separatedBy:"\n\n").first!+"\nAPFS 共享块可能重复，不能估算释放量。"

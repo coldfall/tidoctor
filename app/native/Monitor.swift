@@ -49,11 +49,12 @@ struct Probe {
     }
 }
 
-struct Driver:Identifiable {
+struct Driver:Codable,Identifiable {
     let group:String,name:String,version:String
     var id:String {name}
 }
-struct Hardware {
+struct Hardware:Codable {
+    var memory=ProcessInfo.processInfo.physicalMemory
     var cpu="读取中…",machine="读取中…",drive="读取中…",os="",cores=""
     var gpu=[String](),drivers=[Driver]()
     var ready=false
@@ -138,41 +139,59 @@ struct Rules {
     @Published var storageError=false
     var history=[Reading]()
     private var probe=Probe(),rules=Rules()
-    private let directory:URL
-    private var hour = -1
-    init(directory:URL=URL.applicationSupportDirectory.appendingPathComponent("TaiYiYuan/Monitor")){
-        self.directory=directory
+    var store:HistoryStore?
+    private var day:Date?
+    private var generation=UUID()
+    init(directory:URL?=nil){
+        if let directory {store=HistoryStore(url:directory.appendingPathComponent("tidoctor.sqlite"))}
+    }
+    func reload()throws {
+        generation=UUID()
+        rules=Rules()
+        if let store {(history,events)=try store.recent()}
+        day=nil
     }
     func start(){
-        do {
-            try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
-            let now=Date(),current=Int(now.timeIntervalSince1970/3600)
-            for k in (current-24)...current {
-                let file=directory.appendingPathComponent("\(k).jsonl")
-                if let bytes=try? Data(contentsOf:file){
-                    for line in bytes.split(separator:10){
-                        if let r=try? JSONDecoder().decode(Reading.self,from:line),now.timeIntervalSince(r.time)<=86400,r.time<=now {history.append(r)}
-                    }
-                }
-            }
-            if let data=try? Data(contentsOf:directory.appendingPathComponent("events.json")){
-                events=try JSONDecoder().decode([MonitorEvent].self,from:data)
-            }
-        }catch{storageError=true}
+        do {try reload()} catch {storageError=true}
         add([MonitorEvent(time:Date(),text:"开始监测本机资源",warning:false)])
         refresh()
         tick()
     }
     func refresh(){
-        Task{
+        let stamp=generation
+        Task {
             let result=await Task.detached(priority:.utility){Hardware.load()}.value
+            guard stamp==generation else{return}
             hardware=result
+            do {try store?.snapshot("hardware",HistoryStore.json(result))}
+            catch {storageError=true}
         }
+    }
+    private func daily() {
+        let stamp=generation
+        guard let store else{return}
+        do {
+            try store.maintain()
+            guard store.legacy != nil else{return}
+            let scan=try store.needsDisk()
+            Task {
+                let (apps,disk)=await Task.detached(priority:.background){
+                    let apps=installedApps()
+                    let disk=scan ? DiskReport.scan():nil
+                    return (apps,disk)
+                }.value
+                guard stamp==generation else{return}
+                do {
+                    if !apps.isEmpty {try store.snapshot("software",HistoryStore.json(apps))}
+                    if let disk,try store.needsDisk() {try store.snapshot("disk",HistoryStore.json(disk),changedOnly:false)}
+                } catch {storageError=true}
+            }
+        }catch{storageError=true}
     }
     func add(_ list:[MonitorEvent]){
         guard !list.isEmpty else{return}
         events=Array((list+events).prefix(200))
-        do {try JSONEncoder().encode(events).write(to:directory.appendingPathComponent("events.json"),options:.atomic)}
+        do {for e in list {try store?.event(e)}}
         catch{storageError=true}
     }
     func tick(){
@@ -183,24 +202,31 @@ struct Rules {
         }
         history.append(r);latest=r
         add(rules.evaluate(r))
-        let current=Int(r.time.timeIntervalSince1970/3600)
-        do {
-            if current != hour {
-                hour=current
-                history.removeAll{r.time.timeIntervalSince($0.time)>86400}
-                let fm=FileManager.default
-                for f in try fm.contentsOfDirectory(at:directory,includingPropertiesForKeys:nil) where f.pathExtension=="jsonl" {
-                    if let k=Int(f.deletingPathExtension().lastPathComponent),k<current-24 {try fm.removeItem(at:f)}
-                }
-            }
-            let url=directory.appendingPathComponent("\(current).jsonl")
-            let line=try JSONEncoder().encode(r)+Data([10])
-            if FileManager.default.fileExists(atPath:url.path){
-                let f=try FileHandle(forWritingTo:url);defer{try? f.close()}
-                try f.seekToEnd();try f.write(contentsOf:line)
-            }else{try line.write(to:url)}
-        }catch{storageError=true}
+        do {try store?.sample(r)}catch{storageError=true}
+        let today=Calendar.current.startOfDay(for:r.time)
+        if day != today {
+            if day != nil {refresh()}
+            day=today
+            daily()
+        }
+        if let oldest=history.first,r.time.timeIntervalSince(oldest.time)>86500 {
+            history.removeAll{r.time.timeIntervalSince($0.time)>86400}
+        }
     }
+}
+
+private func installedApps()->[String:String] {
+    let fm=FileManager.default
+    var result=[String:String]()
+    for dir in [URL(fileURLWithPath:"/Applications"),URL(fileURLWithPath:"/System/Applications"),fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")] {
+        guard let files=try? fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:nil) else{continue}
+        for app in files where app.pathExtension=="app" {
+            guard let bundle=Bundle(url:app) else{continue}
+            let version=bundle.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "未知"
+            result[app.lastPathComponent]=version
+        }
+    }
+    return result
 }
 
 private extension View {

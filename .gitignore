@@ -175,3 +175,7 @@ vite.config.ts.timestamp-*
 /app/native/overlay.json
 
 /app/native/empty.modulemap
+
+# Local computer archives and exported backups
+*.sqlite
+*.sqlite-*

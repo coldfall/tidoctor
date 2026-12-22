@@ -1,8 +1,8 @@
 import Foundation
 import Darwin
 
-struct DiskReport {
-    struct Category {
+struct DiskReport:Codable {
+    struct Category:Codable {
         let name:String
         let advice:String
         var bytes:Int64 = 0

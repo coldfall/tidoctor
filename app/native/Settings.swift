@@ -12,6 +12,7 @@ struct Release:Decodable {
 }
 
 struct Preferences:View {
+    @ObservedObject var s:StateModel
     @State private var status=SMAppService.mainApp.status
     @State private var problem=""
     @State private var checking=false
@@ -62,6 +63,8 @@ struct Preferences:View {
             }.padding(24)
             Divider()
                 VStack(alignment:.leading,spacing:18){
+                    ArchiveSettings(s:s)
+                    Divider()
                     HStack{
                         Label("登录时自动启动",systemImage:"power").font(.headline)
                         Spacer()
@@ -80,12 +83,12 @@ struct Preferences:View {
                     }
                     if !result.isEmpty {Text(result).foregroundStyle(.secondary)}
                     DisclosureGroup("本版更新记录",isExpanded:$notes){
-                        Text("• 可选 Qwen4-Max 云端问诊和只读工具。\n• 支持查看本机配置、资源曲线和事件告警。\n• 问诊支持图片、视频与剪贴板附件。").lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
+                        Text("• 新增 SQLite 电脑档案、快照与备份恢复。\n• 支持查看本机配置、资源曲线和事件告警。\n• 问诊支持图片、视频与剪贴板附件。").lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
                     }
                     Divider()
                     Label("关于我们",systemImage:"info.circle").font(.headline)
                     Text("钛医院是一款中文电脑管家，帮助您了解电脑状态，通过问答排查使用中遇到的问题。").lineSpacing(4)
-                    Text("本机监控数据保存在这台 Mac 上。文字问诊在本机保存，可在问诊记录中清空。选择 Qwen4-Max 后，本次问题和必要的统计摘要会发送至百炼北京。附件只供预览，不执行清理。").foregroundStyle(.secondary).lineSpacing(4)
+                    Text("本机监控数据保存在这台 Mac 上。文字问诊在本机保存，可在问诊记录中清空。选择 Qwen4-Max 后，本次问题和必要的统计摘要（含按需查询的历史指标）会发送至百炼北京。附件只供预览，不执行清理。").foregroundStyle(.secondary).lineSpacing(4)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(24)
           }.frame(maxWidth:720).background(.white,in:RoundedRectangle(cornerRadius:16))
            .overlay(RoundedRectangle(cornerRadius:16).stroke(jade.opacity(0.15)))
@@ -93,5 +96,97 @@ struct Preferences:View {
         }
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in status=SMAppService.mainApp.status}
          .onReceive(NotificationCenter.default.publisher(for:NSWindow.didBecomeKeyNotification)){_ in status=SMAppService.mainApp.status}
+    }
+}
+
+struct ArchiveSettings:View {
+    @ObservedObject var s:StateModel
+    @State private var stats=""
+    @State private var details=""
+    @State private var note=""
+    @State private var status=""
+    @State private var showDetails=false
+    @State private var remove=false
+    @State private var replace=false
+    @State private var file:URL?
+    func reload() {
+        guard let db=s.archive else{return}
+        do {
+            stats=try db.stats()
+            details=try db.overview()
+            note=try db.note()
+        } catch {status="无法读取电脑档案。"}
+    }
+    func exportFile() {
+        guard let db=s.archive else{return}
+        let panel=NSSavePanel()
+        panel.nameFieldStringValue="钛医院电脑档案-"+String(Int(Date().timeIntervalSince1970))+".sqlite"
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        do {try db.export(to:url);status="已导出明文档案，请妥善保管。"}
+        catch {status="导出失败，请另选位置。"}
+    }
+    func chooseFile() {
+        let panel=NSOpenPanel()
+        panel.allowsMultipleSelection=false
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        file=url;replace=true
+    }
+    func apply(erase:Bool) {
+        guard let db=s.archive,s.scanning==nil else{return}
+        do {
+            if erase {try db.erase()}
+            else if let file {try db.importArchive(file)}
+            else {return}
+            s.restore(db)
+            s.fresh()
+            s.page=3
+            try s.monitor.reload()
+            s.monitor.storageError=false
+            reload()
+            if erase {
+                do {try db.clearLegacy();status="档案已清空。监控会继续记录新数据。"}
+                catch {status="档案已清空，但部分旧版文件未能删除。"}
+            } else {status="已恢复档案。"}
+        } catch {status=erase ? "清空失败，请检查存储权限。":"导入失败，请选择有效的钛医院档案。"}
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Label("电脑档案",systemImage:"externaldrive").font(.headline)
+                Spacer()
+                Button("在访达中显示"){
+                    if let db=s.archive {NSWorkspace.shared.activateFileViewerSelecting([db.url])}
+                }
+            }
+            Text(stats).font(.callout)
+            Text("SQLite 明文保存在本机，移除应用后仍会保留。原始采样保留 30 天，每日汇总与问诊长期保留。").foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            DisclosureGroup("最近快照与每日汇总",isExpanded:$showDetails){
+                Text(details).font(.callout).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled).padding(.top,6)
+            }.onChange(of:showDetails){_,open in
+                if open,let db=s.archive {details=(try? db.overview()) ?? "读取失败"}
+            }
+            HStack {
+                TextField("个人备注（仅本机保存）",text:$note).textFieldStyle(.roundedBorder)
+                Button("保存备注"){
+                    do {try s.archive?.note(note);status="备注已保存。"}catch {status="保存失败。"}
+                }
+            }
+            HStack {
+                Button("导出档案…",action:exportFile)
+                Button("导入档案…",action:chooseFile)
+                Spacer()
+                Button("删除本地档案…",role:.destructive){remove=true}
+            }.disabled(s.scanning != nil)
+            if !status.isEmpty {Text(status).font(.callout).foregroundStyle(.secondary)}
+        }
+        .disabled(s.archive==nil).onAppear{reload()}
+        .alert("用导入的档案替换本机数据？",isPresented:$replace) {
+            Button("取消",role:.cancel){}
+            Button("替换",role:.destructive){apply(erase:false)}
+        } message:{Text("将覆盖现有问诊、快照、备注与监控记录，并清空当前草稿。建议先导出备份。")}
+        .alert("永久删除本地电脑档案？",isPresented:$remove) {
+            Button("取消",role:.cancel){}
+            Button("永久删除",role:.destructive){apply(erase:true)}
+        } message:{Text("将清除问诊、草稿、备注、快照、监控、调用统计及旧版问诊和监控文件。已导出的备份不受影响。此操作无法撤销。")}
     }
 }
