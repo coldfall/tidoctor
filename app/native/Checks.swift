@@ -65,13 +65,21 @@ import Foundation
     print("Verified cancellation, live scan across conversations and archived result")
 }
 
+private struct SampleDiagnostics:DiagnosticSource {
+    let sample:String
+    var platform:String {"macOS"}
+    var guidance:String {MacDiagnostics(status:"",trend:nil).guidance}
+    var capabilities:[Diagnostic:String] {MacDiagnostics(status:"",trend:nil).capabilities}
+    func read(_ tool:Diagnostic) async throws -> DiagnosticResult {DiagnosticResult(summary:sample)}
+}
+
 func verifyQwen() async {
-    let test=Qwen.redact("token=abc sk-example user@example.org 10.0.0.1 /Users/example/folder")
+    let test=ConsultationEngine.redact("token=abc sk-example user@example.org 10.0.0.1 /Users/example/folder")
     precondition(!test.contains("example") && !test.contains("abc") && !test.contains("10.0"))
     let start=Date()
     do {
-        let reply=try await Qwen.consult("我的电脑有哪些地方可以清理空间？",status:"",
-            fixture:"系统盘 200 GB，已用 170 GB，可用 30 GB。下载 12 GB，用户缓存 3 GB，用户日志 0 GB，Xcode 构建缓存 0 GB，其他及未归类 155 GB。")
+        let reply=try await ConsultationEngine.consult("我的电脑有哪些地方可以清理空间？",model:try Qwen(),
+            source:SampleDiagnostics(sample:"系统盘 200 GB，已用 170 GB，可用 30 GB。下载 12 GB，用户缓存 3 GB，用户日志 0 GB，Xcode 构建缓存 0 GB，其他及未归类 155 GB。"))
         print(reply.tool ?? "no tool",reply.input,reply.output,Date().timeIntervalSince(start),reply.text)
         if reply.tool != "disk_summary" {exit(1)}
     } catch Qwen.Failure.http(let code) {print("HTTP",code);exit(1)}
@@ -79,6 +87,11 @@ func verifyQwen() async {
 }
 
 @MainActor func verifyArchive() throws {
+    let request=ToolCall(id:"x",name:"system_status",arguments:"{}")
+    let message=Qwen.encode(.requests([request]))
+    let bytes=try JSONSerialization.data(withJSONObject:["choices":[["message":message]]])
+    let decoded=try Qwen.decode(bytes)
+    precondition(decoded.calls.first?.name==request.name)
     let fm=FileManager.default
     let dir=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer {try? fm.removeItem(at:dir)}
@@ -170,18 +183,18 @@ func verifyStartup() async {
     do {
         let actual=StartupReport.read()
         print(actual.summary)
-        let invalid:Qwen.JSON=["id":"invalid","function":["name":"startup_items","arguments":"{\"path\":\"/\"}"]]
-        do {_=try Qwen.validate([invalid]);preconditionFailure()} catch {}
+        let invalid=ToolCall(id:"invalid",name:"startup_items",arguments:#"{"path":"/"}"#)
+        do {_=try ConsultationEngine.validate([invalid],allowed:[.startup]);preconditionFailure()} catch {}
         let q="开机启动了什么？"
         let sample="传统登录项接口返回 3 项。个人代理配置 4 项，其中有 2 项已加载。传统接口不覆盖全部现代后台项目。不能证明本次开机实际运行过。"
-        let first=try await Qwen.consult(q,status:"",fixture:sample)
+        let first=try await ConsultationEngine.consult(q,model:try Qwen(),source:SampleDiagnostics(sample:sample))
         guard first.tool?.contains("startup_items")==true else {print("Missing startup tool",first.text);exit(1)}
         let saved=Record(tool:.boot,title:q,result:first.text,provider:Qwen.label,localDetails:"private-fixture-name",evidence:first.evidence)
         let turns=try JSONDecoder().decode([Record].self,from:JSONEncoder().encode([saved]))
-        let context=try JSONSerialization.data(withJSONObject:Qwen.context(turns))
+        let context=try JSONSerialization.data(withJSONObject:ConsultationEngine.context(turns,provider:Qwen.label).map(Qwen.encode))
         precondition(!String(decoding:context,as:UTF8.self).contains("private-fixture-name"))
         let follow="为啥不能读取登录项？"
-        let second=try await Qwen.consult(follow,status:"",turns:turns,fixture:sample)
+        let second=try await ConsultationEngine.consult(follow,turns:turns,model:try Qwen(),source:SampleDiagnostics(sample:sample))
         print(first.tool ?? "none",first.input+first.output,first.text)
         print(second.tool ?? "none",second.input+second.output,second.text)
         precondition(first.text != second.text && !second.text.contains("当时只读检查摘要"))

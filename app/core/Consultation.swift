@@ -1,5 +1,23 @@
 import Foundation
 
+enum Tool: String, Codable, CaseIterable {
+    case scan = "电脑把脉", disk = "磁盘空间", slow = "卡顿排查", boot = "启动项目", monitor = "系统监控", log = "诊断记录"
+}
+
+struct Record: Identifiable, Codable {
+    var id = UUID()
+    var date = Date()
+    let tool: Tool
+    let title: String
+    var result: String
+    enum MediaKind {case image, movie}
+    var files:[MediaKind] = []
+    var provider:String?
+    var localDetails:String?
+    var evidence:String?
+    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence}
+}
+
 struct Consultation:Identifiable {
     let id:UUID
     let turns:[Record]
@@ -72,7 +90,7 @@ private struct Summary {
         else if has("把脉","体检","电脑状态","本机配置","电脑配置") {topic="电脑运行状态检查"}
         else if !subject.isEmpty {topic="使用问题排查"}
         else if turns.contains(where:{!$0.files.isEmpty}) {
-            topic=turns.contains(where:{$0.files.contains(where:{$0.movie != nil})}) ? "视频问诊":"图片问诊"
+            topic=turns.contains(where:{$0.files.contains(.movie)}) ? "视频问诊":"图片问诊"
         } else {topic="待补充问题的问诊"}
         if subject.isEmpty && topic=="卡顿原因排查" {subject="电脑"}
         title=subject+topic

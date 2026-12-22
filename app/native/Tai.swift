@@ -3,8 +3,7 @@ import SwiftUI
 import AppKit
 import CoreServices
 
-enum Tool: String, Codable, CaseIterable {
-    case scan = "电脑把脉", disk = "磁盘空间", slow = "卡顿排查", boot = "启动项目", monitor = "系统监控", log = "诊断记录"
+extension Tool {
     var icon: String {
         switch self {
         case .scan: return "waveform.path.ecg.rectangle"
@@ -34,18 +33,6 @@ enum Tool: String, Codable, CaseIterable {
         }
     }
 }
-struct Record: Identifiable, Codable {
-    var id = UUID()
-    var date = Date()
-    let tool: Tool
-    let title: String
-    var result: String
-    var files:[Attachment] = []
-    var provider:String?
-    var localDetails:String?
-    var evidence:String?
-    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence}
-}
 @MainActor final class StateModel: ObservableObject {
     @Published var tool = Tool.scan
     @Published var model = "本地诊断"
@@ -55,7 +42,7 @@ struct Record: Identifiable, Codable {
     private(set) var archive:HistoryStore?
     private var scanTask:Task<Void,Never>?
     func restore(_ store:HistoryStore) {
-        do {records=try store.load();archive=store;monitor.store=store;historyError=""}
+        do {records=try store.load();media=[:];archive=store;monitor.store=store;historyError=""}
         catch {archive=nil;historyError="历史读取失败，已暂停保存以保护原文件。"}
     }
     func save(_ session:Consultation) {
@@ -68,10 +55,11 @@ struct Record: Identifiable, Codable {
         do {try archive?.clearHistory()}
         catch {historyError="清空失败，请检查存储权限。";return}
         scanTask?.cancel();scanTask=nil;scanning=nil
-        records=[];thread=[];execute=false;historyError=""
+        media=[:];records=[];thread=[];execute=false;historyError=""
     }
     @Published var records = [Consultation]()
     @Published var thread=[Record]()
+    private(set) var media=[UUID:[Attachment]]()
     @Published var draft=[Attachment]()
     @Published var preview:Attachment?
     @Published var notice=""
@@ -93,7 +81,8 @@ struct Record: Identifiable, Codable {
         tool = next; execute = false; question = ""
     }
     func record(_ title:String,_ text:String,provider:String?=nil) {
-        let r = Record(tool:tool,title:title,result:text,files:draft,provider:provider)
+        let r = Record(tool:tool,title:title,result:text,files:draft.map{$0.movie==nil ? .image:.movie},provider:provider)
+        if !draft.isEmpty {media[r.id]=draft}
         draft=[];thread.append(r)
         let session=Consultation(first:thread.first ?? r,turns:thread)
         records.removeAll{$0.id==session.id}
@@ -236,11 +225,11 @@ struct Record: Identifiable, Codable {
         scanTask=Task {
             let message:String
             do {
-                let reply=try await Qwen.consult(q,status:status,trend:trend,turns:prior)
+                let reply=try await ConsultationEngine.consult(q,turns:prior,model:try Qwen(),source:MacDiagnostics(status:status,trend:trend))
                 guard scanning==id,!Task.isCancelled else{return}
                 do {try archive?.usage(id,reply,Date().timeIntervalSince(started))}
                 catch {monitor.storageError=true}
-                let tools=reply.tool?.split(separator:",").compactMap{Qwen.Diagnostic(rawValue:String($0))} ?? []
+                let tools=reply.tools
                 let source=tools.isEmpty ? "本轮未调用工具":tools.map(\.title).joined(separator:"、")
                 message=reply.text.replacingOccurrences(of:"**",with:"")+"\n\n"+source+" · 用量 "+String(reply.input+reply.output)+" Token"
                 completeScan(id,message,details:reply.localDetails,evidence:reply.evidence)
@@ -395,7 +384,7 @@ struct MainView:View {
     }
     func turn(_ r:Record)->some View {
         VStack(alignment:.leading,spacing:15){
-            if !r.files.isEmpty {Attachments(s:s,files:r.files)}
+            if let files=s.media[r.id] {Attachments(s:s,files:files)}
             if !r.title.isEmpty {
                 Text(r.title).padding(.vertical,10).padding(.horizontal,16)
                     .background(Color(red:0.86,green:0.95,blue:0.92),in:RoundedRectangle(cornerRadius:15))
@@ -404,11 +393,11 @@ struct MainView:View {
             HStack(alignment:.top,spacing:12){
                 art("taiyi").frame(width:46,height:46)
                 VStack(alignment:.leading,spacing:10) {
-                    Text("钛医 · "+(r.provider ?? "本机只读检查")).font(.caption).foregroundStyle(jade)
+                    Text("钛医").font(.caption).foregroundStyle(jade)
                     if s.scanning==r.id {
                         HStack {
                             ProgressView().controlSize(.small)
-                            Text(r.provider != nil ? "Qwen4-Max 正在问诊…":r.tool == .boot ? "正在核对登录项和后台服务…":"正在统计下载、缓存和日志…")
+                            Text(r.provider != nil ? "老夫正在问诊…":r.tool == .boot ? "正在核对登录项和后台服务…":"正在统计下载、缓存和日志…")
                             Button("取消"){s.stopScan()}
                         }
                     } else {
@@ -836,17 +825,20 @@ struct MainView:View {
             print("Qwen configuration readable")
             return
         }
-        if CommandLine.arguments.contains("--test-startup") {
-            Task {await verifyStartup();exit(0)}
-            dispatchMain()
-        }
-        if CommandLine.arguments.contains("--test-qwen") {
-            Task {await verifyQwen();exit(0)}
-            dispatchMain()
-        }
-        if CommandLine.arguments.contains("--test-live-scan") {
-            Task {await verifyLiveScan();exit(0)}
-            dispatchMain()
+        let args=CommandLine.arguments
+        if args.contains("--test-startup") || args.contains("--test-qwen") || args.contains("--test-live-scan") {
+            Task.detached {
+                if args.contains("--test-startup") {await verifyStartup()}
+                else if args.contains("--test-qwen") {await verifyQwen()}
+                else {await verifyLiveScan()}
+                exit(0)
+            }
+            // Keep a Cocoa run loop for framework callbacks, with a bounded test lifetime.
+            let deadline=Date().addingTimeInterval(120)
+            let timer=Timer.scheduledTimer(withTimeInterval:120,repeats:false){_ in exit(2)}
+            RunLoop.main.run(until:deadline)
+            timer.invalidate()
+            exit(2)
         }
         if CommandLine.arguments.contains("--disk-report") {print(DiskReport.scan().summary);return}
         let app=NSApplication.shared

@@ -2,6 +2,25 @@
 
 一款面向中文用户的 Mac 电脑管家。当前为本机试用版，使用 SwiftUI 和 AppKit 构建。
 
+## 代码分层
+
+- [问诊核心](app/core/) 只依赖 Swift Foundation。这里定义问诊记录、上下文选择、告警规则、模型和工具协议。运行 `bash app/tests/core.sh` 可以独立编译并离线测试，无需密钥、图形界面和本机采集权限。
+- [Mac 客户端](app/native/) 负责 SwiftUI 界面、附件预览、SQLite 存储、密钥文件读取和系统数据采集。[MacDiagnostics](app/native/MacDiagnostics.swift) 提供当前平台支持的工具及其描述。[Qwen](app/native/Qwen.swift) 负责百炼请求、响应转换和认证。
+- [独立测试](app/tests/CoreChecks.swift) 使用模拟模型与能力受限的模拟系统，验证跨平台接口。当前仅在 Mac 上构建和运行，尚无 Windows 客户端。
+
+### 扩展平台和模型
+
+平台实现 `DiagnosticSource`，声明可用能力并按枚举执行只读查询。模型适配器实现 `ConsultationModel`，只处理标准消息、工具请求、答复和用量。引擎先校验整批调用，遇到未提供的工具、重复 ID、重复工具或非空参数时整批拒绝。传给模型的结果只取 `summary`，`localDetails` 仅供本地显示与保存。
+
+| 工具 ID | 含义 | 当前 Mac 数据源 |
+| --- | --- | --- |
+| `system_status` | 当前资源使用 | 监控采样 |
+| `disk_summary` | 系统盘和分类占用 | 只读目录扫描 |
+| `daily_metrics` | 历史指标汇总 | SQLite 日报 |
+| `startup_items` | 登录项和后台服务 | 传统登录项、启动配置、已加载服务 |
+
+新增平台时，按平台实际能力注册子集。历史记录的工具分类沿用原有值，媒体内容仅留在客户端内存中。核心仍使用 Swift，若日后采用 Rust，可用上述工具 ID 和离线用例核对两端行为。
+
 ## 本地试用
 
 在安装了 Swift 5.10 和 macOS 14.4 SDK 的 Intel Mac 上验证。应用最低系统版本设为 macOS 14。构建脚本使用本机临时签名。

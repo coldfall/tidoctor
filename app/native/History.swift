@@ -154,8 +154,8 @@ final class HistoryStore {
     func needsDisk()throws ->Bool {
         try sql("SELECT 1 FROM snapshots WHERE kind='disk' AND time>=? LIMIT 1",[String(Calendar.current.startOfDay(for:Date()).timeIntervalSince1970)]).isEmpty
     }
-    func usage(_ id:UUID,_ answer:Qwen.Answer,_ seconds:Double)throws {
-        try sql("INSERT INTO usage VALUES(?,?,?,?,?,?,?)",[id.uuidString,String(Date().timeIntervalSince1970),"qwen4-max",String(answer.input),String(answer.output),String(seconds),answer.tool])
+    func usage(_ id:UUID,_ answer:ConsultationAnswer,_ seconds:Double)throws {
+        try sql("INSERT INTO usage VALUES(?,?,?,?,?,?,?)",[id.uuidString,String(Date().timeIntervalSince1970),answer.modelID,String(answer.input),String(answer.output),String(seconds),answer.tool])
     }
     func stats()throws ->String {
         let r=try sql("SELECT (SELECT count(*) FROM sessions),(SELECT count(*) FROM samples),(SELECT count(*) FROM events),(SELECT count(*) FROM snapshots),(SELECT count(*) FROM daily),coalesce(sum(input+output),0) FROM usage")[0]
