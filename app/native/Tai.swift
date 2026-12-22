@@ -826,9 +826,11 @@ struct MainView:View {
             return
         }
         let args=CommandLine.arguments
-        if args.contains("--test-startup") || args.contains("--test-qwen") || args.contains("--test-live-scan") {
+        if args.contains("--test-startup") || args.contains("--test-qwen") || args.contains("--test-live-scan") || args.contains("--test-health") {
             Task.detached {
-                if args.contains("--test-startup") {await verifyStartup()}
+                if args.contains("--test-health") {
+                    do {try await verifyHealth()} catch {print("Health checks failed",error);exit(1)}
+                } else if args.contains("--test-startup") {await verifyStartup()}
                 else if args.contains("--test-qwen") {await verifyQwen()}
                 else {await verifyLiveScan()}
                 exit(0)

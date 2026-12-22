@@ -4,12 +4,21 @@ import Foundation
 enum Diagnostic:String,CaseIterable,Codable {
     case system="system_status", disk="disk_summary", history="daily_metrics", startup="startup_items"
 
+    case processes="process_list", memory="memory_pressure", io="disk_io"
+    case network="network_status", battery="battery_status", crashes="crash_logs"
+
     var title:String {
         switch self {
         case .system:return "实时系统指标"
         case .disk:return "磁盘目录统计"
         case .history:return "历史指标"
         case .startup:return "登录项与后台服务"
+        case .processes:return "进程资源排行"
+        case .memory:return "内存压力与交换空间"
+        case .io:return "磁盘读写活动"
+        case .network:return "网络连接状态"
+        case .battery:return "电池状态"
+        case .crashes:return "近期崩溃记录"
         }
     }
 }

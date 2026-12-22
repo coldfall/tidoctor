@@ -201,3 +201,15 @@ func verifyStartup() async {
     } catch Qwen.Failure.http(let code) {print("HTTP",code);exit(1)}
     catch {print("Startup check failed",type(of:error),(error as NSError).code);exit(1)}
 }
+
+func verifyHealth() async throws {
+    let parsed=MacHealth.parseProcesses(" 123 120.0 10240 /Applications/Test App.app/Contents/MacOS/Test App\n456 3.2 20480 /Users/private/bin/worker\ninvalid")
+    precondition(parsed.count==2 && parsed[0].name=="Test App" && parsed[1].name=="worker")
+    let source=MacDiagnostics(status:"CPU 85%，内存 82%",trend:nil)
+    for tool in [Diagnostic.processes,.memory,.io,.network,.battery,.crashes] {
+        let result=try await source.read(tool)
+        precondition(!result.summary.isEmpty)
+        print(tool.rawValue, ":",result.summary.split(separator:"\n").first ?? "")
+    }
+    print("Verified six read-only tool entry points")
+}
