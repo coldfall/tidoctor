@@ -155,3 +155,23 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# TiDoctor local materials and builds
+.DS_Store
+/source/
+/项目交接.md
+*.csv
+*.app/
+*.modulecache/
+.env*
+*.pem
+*.p12
+/app/prototype/
+/app/designs/*
+!/app/designs/logo.png
+!/app/designs/gourd.png
+!/app/designs/taiyi.png
+/app/native/*.png
+/app/native/overlay.json
+
+/app/native/empty.modulemap

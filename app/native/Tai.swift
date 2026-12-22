@@ -1,0 +1,705 @@
+import ServiceManagement
+import SwiftUI
+import AppKit
+
+enum Tool: String, Codable, CaseIterable {
+    case scan = "电脑把脉", disk = "磁盘空间", slow = "卡顿排查", boot = "启动项目", monitor = "系统监控", log = "诊断记录"
+    var icon: String {
+        switch self {
+        case .scan: return "waveform.path.ecg.rectangle"
+        case .disk: return "internaldrive"
+        case .slow: return "speedometer"
+        case .boot: return "power"
+        case .monitor: return "chart.xyaxis.line"
+        case .log: return "clock.arrow.circlepath"
+        }
+    }
+    var tint: Color {
+        switch self {
+        case .scan: return Color(red:0.75,green:0.65,blue:1)
+        case .disk: return .mint
+        case .slow: return .orange
+        case .boot: return .pink
+        default: return .cyan
+        }
+    }
+    var detail: String {
+        switch self {
+        case .scan: return "检查这台 Mac 的运行状态，找出空间和性能问题"
+        case .disk: return "查找占用空间较大的目录，区分缓存和个人文件"
+        case .slow: return "检查处理器负载、内存压力和近期变化"
+        case .boot: return "查看登录时自动打开的应用"
+        default: return ""
+        }
+    }
+}
+struct Record: Identifiable, Codable {
+    var id = UUID()
+    var date = Date()
+    let tool: Tool
+    let title: String
+    var result: String
+    var files:[Attachment] = []
+    enum CodingKeys:String,CodingKey {case id,date,tool,title,result}
+}
+@MainActor final class StateModel: ObservableObject {
+    @Published var tool = Tool.scan
+    @Published var model = "本地诊断"
+    @Published var execute = false
+    @Published var scanning:UUID?
+    @Published var historyError=""
+    private var archive:HistoryStore?
+    private var scanTask:Task<Void,Never>?
+    func restore(_ store:HistoryStore) {
+        do {records=try store.load();archive=store}
+        catch {archive=nil;historyError="历史读取失败，已暂停保存以保护原文件。"}
+    }
+    func save() {
+        guard let archive else{return}
+        do {try archive.save(records);historyError=""}
+        catch {historyError="问诊记录保存失败，近期内容可能丢失。"}
+    }
+    func clearRecords() {
+        guard !records.isEmpty else{return}
+        do {try archive?.save([])}
+        catch {historyError="清空失败，请检查存储权限。";return}
+        stopScan()
+        records=[];thread=[];execute=false;historyError=""
+    }
+    @Published var records = [Consultation]()
+    @Published var thread=[Record]()
+    @Published var draft=[Attachment]()
+    @Published var preview:Attachment?
+    @Published var notice=""
+    @Published var page=0
+    weak var editor:ChatText?
+    func insertReport(_ text:String){
+        guard !text.isEmpty else{return}
+        question += (question.isEmpty ? "" : "\n\n")+text+"\n"
+        notice="";execute=false;page=0
+    }
+    func fresh(){
+        navigate(.scan);thread=[];draft=[];notice="";page=0;batch=0;editor?.window?.makeFirstResponder(editor)
+    }
+    @Published var question = "" { didSet {if notice==ComputerScope.message {notice=""}} }
+    let monitor=Monitor()
+    @Published var reading=Reading.empty
+    var summary:String {"CPU "+pct(reading.cpu)+"，内存 "+pct(reading.ram)+"，磁盘可用 "+capacity(reading.free)}
+    func navigate(_ next:Tool) {
+        tool = next; execute = false; question = ""
+    }
+    func record(_ title:String,_ text:String) {
+        let r = Record(tool:tool,title:title,result:text,files:draft)
+        draft=[];thread.append(r)
+        let session=Consultation(first:thread.first ?? r,turns:thread)
+        records.removeAll{$0.id==session.id}
+        records.insert(session,at:0)
+        save()
+    }
+    func resume(_ session:Consultation) {
+        thread=session.turns
+        tool=thread.last?.tool ?? .scan
+        page=0;execute=false
+    }
+    let prompts = [
+        ["电脑为什么卡？","哪些文件能清理？","开机启动了什么？"],
+        ["CPU 占用高吗？","内存够用吗？","磁盘还剩多少？"],
+        ["缓存能清多少？","启动项有哪些？","电脑为什么卡？"]
+    ]
+    @Published var batch=0
+    var shortcuts:[String] {["一键把脉"]+prompts[batch]}
+    func pulse(first:Bool=false) {
+        let saved=draft
+        draft=[]
+        let previous=tool
+        tool = .scan
+        let heading=first ? "首次自动把脉":"一键把脉"
+        record(heading,"老夫看了当前的本机读数。"+summary+"。"+(first ? "本次只读检查未修改您的文件。":""))
+        tool=previous
+        draft=saved
+    }
+    func firstPulse(_ defaults:UserDefaults = .standard) {
+        let key="completedInitialPulse"
+        guard !defaults.bool(forKey:key),reading.cpu != nil,reading.ram != nil,reading.total>0 else{return}
+        pulse(first:true)
+        defaults.set(true,forKey:key)
+    }
+    func ask(_ text:String) {
+        if text=="一键把脉" {pulse()}
+        else if draft.isEmpty && question.isEmpty {notice="";check(text)}
+        else {question += (question.isEmpty ? "" : " ") + text}
+        editor?.window?.makeFirstResponder(editor)
+    }
+    func check(_ input:String) {
+        let q = input.trimmingCharacters(in:.whitespacesAndNewlines)
+        let route=ComputerScope.route(q,attached:!draft.isEmpty,previous:thread.last?.tool)
+        guard route != .denied else {notice=ComputerScope.message;return}
+        question = ""
+        notice=""
+        if !draft.isEmpty {
+            tool = .monitor
+            record(q,"已在本地添加 \(draft.count) 个诊断附件。试用版仅支持预览，不会上传或分析附件。")
+            return
+        }
+        if route == .disk && (q.contains("还剩") || q.contains("还有多少空间") || q.contains("剩余空间")) {
+            tool = .disk
+            record(q,reading.total>0 ? "本机系统盘总容量 "+capacity(reading.total)+"，剩余 "+capacity(reading.free)+"。":"暂时无法读取系统盘容量。")
+            return
+        }
+        if route == .disk {
+            startScan(q)
+            return
+        }
+        switch q {
+        case "CPU 占用高吗？":
+            tool = .slow;record(q,"本机 CPU 占用 "+pct(reading.cpu)+"。可以在系统监控中对照卡顿时段的峰值。");return
+        case "内存够用吗？":
+            tool = .slow;record(q,"本机内存占用 "+pct(reading.ram)+"。仅凭占用率无法判断内存是否不足。");return
+        default: break
+        }
+        switch route {
+        case .disk:tool = .disk
+        case .performance:tool = .slow
+        case .startup:tool = .boot
+        case .scan:tool = .scan
+        case .support:
+            tool = .monitor
+            record(q,"老夫可以帮您查看电脑状态。"+summary+"。当前试用版暂不支持进一步分析这类问题，可在「系统监控」查看设备和告警。")
+            return
+        case .denied,.evidence:return
+        }
+        let title=q
+        switch tool {
+        case .scan:
+            record(title,"老夫看了当前的本机读数。"+summary+"。")
+        case .disk: break
+        case .slow: record(title,summary+"。最近记录的 CPU 峰值为 "+pct(monitor.history.compactMap{$0.cpu}.max())+"，仅凭这些数据还不能确定卡顿原因。")
+        case .boot: record(title,"老夫暂时无法完整读取登录项。请在「系统设置 → 通用 → 登录项」中查看登录时打开的应用和允许在后台运行的项目。")
+        default: break
+        }
+    }
+
+    func startScan(_ q:String) {
+        guard scanning==nil else {question=q;notice="已有磁盘检查进行中，请稍后再试。";return}
+        tool = .disk
+        execute=false
+        record(q,"上次磁盘检查未完成，请重新检查。")
+        guard let id=thread.last?.id else{return}
+        scanning=id
+        if CommandLine.arguments.contains("--preview") {stopScan();return}
+        let task=Task.detached(priority:.utility){ DiskReport.scan() }
+        scanTask=Task {
+            let result=await withTaskCancellationHandler(operation:{await task.value},onCancel:{task.cancel()})
+            if !Task.isCancelled && scanning==id {completeScan(id,result.summary)}
+        }
+    }
+    func stopScan() {
+        scanTask?.cancel()
+        if let id=scanning {completeScan(id,"已取消磁盘检查。未删除文件。")}
+    }
+    private func completeScan(_ id:UUID,_ message:String) {
+        scanning=nil;scanTask=nil
+        guard let i=records.firstIndex(where:{$0.turns.contains(where:{$0.id==id})}) else{return}
+        var turns=records[i].turns
+        guard let j=turns.firstIndex(where:{$0.id==id}) else{return}
+        turns[j].result=message
+        records[i]=Consultation(first:turns[0],turns:turns)
+        if thread.first?.id==turns[0].id {thread=turns}
+        save()
+    }
+}
+
+let jade = Color(red:0.01,green:0.49,blue:0.42)
+let ink = Color(red:0.09,green:0.22,blue:0.21)
+let mist = Color(red:0.938,green:0.977,blue:0.964)
+func art(_ id:String)->some View {
+    Image(nsImage:NSImage(contentsOf:Bundle.main.url(forResource:id,withExtension:"png")!)!).resizable().scaledToFit()
+}
+struct MainView:View {
+    @ObservedObject var s:StateModel
+    @State private var resetAlert=false
+    let danger=Color(red:0.79,green:0.12,blue:0.15)
+    var modeMenu:some View {
+        Menu {
+            Picker("操作模式",selection:$s.execute){
+                Label("安全模式",systemImage:"checkmark.shield.fill").tag(false)
+                Label("执行模式",systemImage:"exclamationmark.triangle.fill").tag(true)
+            }.pickerStyle(.inline)
+        } label:{
+            HStack(spacing:7){
+                Image(systemName:s.execute ? "exclamationmark.triangle.fill":"checkmark.shield.fill")
+                Text(s.execute ? "执行模式":"安全模式")
+                Image(systemName:"chevron.down").font(.system(size:11,weight:.bold))
+            }.font(.system(size:14,weight:.semibold)).foregroundStyle(.white)
+             .frame(width:130,height:36).background(s.execute ? danger:jade,in:RoundedRectangle(cornerRadius:9))
+        }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+    }
+    func metric(_ icon:String,_ text:String,_ color:Color)->some View {
+        HStack(spacing:5){
+            Image(systemName:icon).foregroundColor(color)
+            Text(text).monospacedDigit()
+        }.font(.system(size:12,weight:.medium)).fixedSize()
+    }
+    func navigation(spacing:CGFloat)->some View {
+        HStack(spacing:spacing) {
+            ForEach(0..<4,id:\.self){i in
+                Button {s.page=i;s.execute=false} label:{
+                    Text(["电脑问诊","系统监控","问诊记录","设置"][i])
+                        .font(.system(size:14,weight:s.page==i ? .semibold:.regular))
+                        .foregroundColor(s.page==i ? jade:ink.opacity(0.78))
+                        .frame(height:54).overlay(alignment:.bottom){if s.page==i{Capsule().fill(jade).frame(height:3)}}
+                }
+            }
+        }.fixedSize(horizontal:true,vertical:false)
+    }
+    var toolbar:some View {
+        HStack(spacing:10) {
+            art("logo").frame(width:100,height:28)
+            Spacer(minLength:0)
+            ViewThatFits(in:.horizontal) {
+                navigation(spacing:30)
+                navigation(spacing:22)
+                navigation(spacing:15)
+                navigation(spacing:10)
+            }.layoutPriority(1)
+            Spacer(minLength:0)
+            Button {s.page=1;s.execute=false} label:{
+                HStack(spacing:9){
+                    metric("cpu","CPU "+pct(s.reading.cpu),jade)
+                    metric("memorychip","内存 "+pct(s.reading.ram),.blue)
+                    metric("internaldrive","磁盘可用 "+capacity(s.reading.free),.orange)
+                }
+            }.help("查看本机系统监控")
+        }.buttonStyle(.plain).padding(.leading,94).padding(.trailing,24).background(.white)
+    }
+    var intro:some View {
+        HStack(spacing:24){
+            ZStack {
+                Circle().fill(Color(red:0.85,green:0.95,blue:0.91)).padding(12)
+                Circle().stroke(jade.opacity(0.18)).padding(6)
+                art("taiyi")
+            }.frame(width:174,height:174)
+            VStack(alignment:.leading,spacing:12){
+                Text("电脑哪里不太对劲？").font(.system(size:29,weight:.semibold))
+                Text("说说您遇到的情况，老夫来帮您把脉。").font(.system(size:16))
+                Text("试试「哪些文件能清理？」查看本机目录占用。").font(.system(size:14)).foregroundStyle(.secondary)
+            }
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+    var shortcuts:some View {
+        HStack(spacing:0) {
+            Button {s.ask("一键把脉")} label:{
+                Label("一键把脉",systemImage:"waveform.path.ecg")
+                    .font(.system(size:14,weight:.semibold)).foregroundStyle(.white)
+                    .frame(width:116,height:36).background(jade,in:RoundedRectangle(cornerRadius:10))
+                    .contentShape(Rectangle())
+            }
+            Spacer(minLength:14)
+            HStack(spacing:9){
+                ForEach(s.prompts[s.batch],id:\.self){q in
+                    Button {s.ask(q)} label:{
+                        Text(q).padding(.horizontal,13).frame(height:33)
+                            .background(.white,in:Capsule()).overlay(Capsule().stroke(jade.opacity(0.22)))
+                    }
+                }
+                Button {s.batch=(s.batch+1)%s.prompts.count} label:{
+                    Label("换一批",systemImage:"arrow.triangle.2.circlepath")
+                }.padding(.leading,6)
+            }
+            Spacer(minLength:0)
+            Color.clear.frame(width:116,height:1)
+        }.font(.system(size:13)).buttonStyle(.plain).foregroundColor(jade)
+    }
+    func turn(_ r:Record)->some View {
+        VStack(alignment:.leading,spacing:15){
+            if !r.files.isEmpty {Attachments(s:s,files:r.files)}
+            if !r.title.isEmpty {
+                Text(r.title).padding(.vertical,10).padding(.horizontal,16)
+                    .background(Color(red:0.86,green:0.95,blue:0.92),in:RoundedRectangle(cornerRadius:15))
+                    .frame(maxWidth:.infinity,alignment:.trailing)
+            }
+            HStack(alignment:.top,spacing:12){
+                art("taiyi").frame(width:46,height:46)
+                VStack(alignment:.leading,spacing:10) {
+                    Text("钛医 · 本机只读检查").font(.caption).foregroundStyle(jade)
+                    if s.scanning==r.id {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text("正在统计下载、缓存和日志…")
+                            Button("取消"){s.stopScan()}
+                        }
+                    } else {
+                        Text(r.result).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
+                        if s.thread.last?.id==r.id && r.files.isEmpty && s.draft.isEmpty && s.question.isEmpty && s.scanning==nil {
+                            if r.tool == .scan || r.tool == .disk {
+                                Button(r.tool == .scan ? "查看磁盘空间":"重新检查磁盘"){s.check("查看磁盘空间")}
+                            } else if r.tool == .boot {
+                                Button("查看系统登录项"){SMAppService.openSystemSettingsLoginItems()}
+                            }
+                        }
+                    }
+                }
+            }
+        }.font(.system(size:15)).textSelection(.enabled).padding(.vertical,12)
+    }
+    var conversation:some View {
+        ScrollViewReader {proxy in
+            ScrollView {
+                VStack(spacing:0) {
+                    ForEach(s.thread){r in turn(r).id(r.id)}
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)
+            }.onChange(of:s.scanning){_,id in
+                if id==nil,let last=s.thread.last {proxy.scrollTo(last.id,anchor:.bottom)}
+            }.onChange(of:s.thread.last?.id,initial:true){_,id in
+                if let id {DispatchQueue.main.async{proxy.scrollTo(id,anchor:.bottom)}}
+            }
+        }
+    }
+    var composer:some View {
+        VStack(alignment:.leading,spacing:10) {
+            if !s.draft.isEmpty {Attachments(s:s,files:s.draft,editable:true)}
+            ZStack(alignment:.topLeading){
+                Editor(s:s)
+                if s.question.isEmpty {
+                    Text("仅限电脑管理 · 描述故障，或按 ⌘V 粘贴报错截图、录屏…").font(.system(size:16)).foregroundColor(ink.opacity(0.5)).allowsHitTesting(false)
+                }
+            }.frame(height:s.thread.isEmpty && s.draft.isEmpty ? 100:61)
+            if !s.notice.isEmpty {Text(s.notice).foregroundColor(.orange)}
+            Divider()
+            HStack(spacing:17){
+                Menu {
+                    Button {s.pick(false)} label:{Label("添加图片…",systemImage:"photo")}
+                    Button {s.pick(true)} label:{Label("添加视频…",systemImage:"video")}
+                    Divider()
+                    Button {s.pasteBoard(.general)} label:{Label("从剪贴板粘贴",systemImage:"doc.on.clipboard")}
+                } label:{
+                    Image(systemName:"plus.circle.fill").imageScale(.large).font(.system(size:18,weight:.medium)).frame(width:33,height:33)
+                        .background(mist,in:Circle()).foregroundStyle(jade)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).controlSize(.large).fixedSize()
+                    .accessibilityLabel("添加附件或粘贴").help("添加图片、视频或粘贴剪贴板内容")
+                Button {
+                    if s.question.isEmpty && s.draft.isEmpty {s.fresh()}else{resetAlert=true}
+                } label:{
+                    Label("新问诊",systemImage:"square.and.pencil").foregroundColor(jade)
+                }.keyboardShortcut("n").help("开始新问诊 ⌘N")
+                .alert("放弃未发送的内容？",isPresented:$resetAlert){
+                    Button("取消",role:.cancel){}
+                    Button("放弃并新建",role:.destructive){s.fresh()}
+                }
+                Spacer()
+                Menu {
+                    Picker("选择模型",selection:$s.model){
+                        ForEach(["本地诊断"],id:\.self){Text($0).tag($0)}
+                    }.pickerStyle(.inline)
+                } label:{
+                    HStack(spacing:7){
+                        Text(s.model)
+                        Image(systemName:"chevron.down").font(.system(size:11,weight:.bold))
+                    }.foregroundStyle(jade).padding(.horizontal,6).frame(height:36).contentShape(Rectangle())
+                }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+                 .help("当前仅支持本地规则诊断")
+                Button {s.submit()} label:{
+                    Label("发送",systemImage:"arrow.up").font(.system(size:14,weight:.semibold)).foregroundStyle(.white)
+                        .frame(width:84,height:36).background(jade,in:RoundedRectangle(cornerRadius:10))
+                }.help("回车发送，Shift + 回车换行")
+            }.buttonStyle(.plain).foregroundStyle(ink)
+        }.padding(18).background(.white,in:RoundedRectangle(cornerRadius:18))
+            .overlay(RoundedRectangle(cornerRadius:18).stroke(s.execute ? danger:jade.opacity(0.35),lineWidth:s.execute ? 2:1))
+            .shadow(color:jade.opacity(0.08),radius:10,y:4)
+    }
+    var home:some View {
+        VStack(spacing:15){
+            if s.thread.isEmpty {intro}else{conversation}
+            shortcuts
+            composer
+            HStack(spacing:9){
+                modeMenu
+                Text(s.execute ? "试用版暂不执行文件操作":"只读检查，不修改文件")
+                    .foregroundColor(s.execute ? danger:ink.opacity(0.75)).font(.system(size:13,weight:.medium))
+                Spacer()
+                Text("文字问诊存于本机 · 附件仅预览").foregroundStyle(.secondary).font(.caption)
+            }.padding(.horizontal,2)
+        }.padding(.horizontal,38).padding(.bottom,22).frame(maxWidth:980)
+    }
+    @State private var confirmClear=false
+    var logs:some View {
+        VStack(alignment:.leading){
+            Text("问诊记录").font(.title.bold())
+            HStack {
+                Text("文字仅保存在这台 Mac 上，附件退出后清空。").foregroundStyle(.secondary)
+                Spacer()
+                Button("清空记录"){confirmClear=true}.disabled(s.records.isEmpty)
+                    .alert("清空所有问诊记录？",isPresented:$confirmClear){
+                        Button("取消",role:.cancel){}
+                        Button("清空",role:.destructive){s.clearRecords()}
+                    } message:{Text("将删除本机问诊历史和当前对话，无法撤销。")}
+            }
+            ScrollView{
+                ForEach(s.records){r in
+                    Button {
+                        s.resume(r)
+                    } label:{
+                        HStack(spacing:14){
+                            Image(systemName:r.tool.icon).frame(width:22).foregroundColor(jade)
+                            Text(r.title).font(.system(size:14,weight:.medium)).lineLimit(1)
+                            Spacer()
+                            Text("\(r.turns.count) 条记录").foregroundStyle(.secondary).font(.caption)
+                            Text(r.date,style:.date)
+                            Text(r.date,style:.time).monospacedDigit()
+                            Image(systemName:"chevron.right").foregroundStyle(.secondary)
+                        }.padding(13).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Divider()
+                }
+            }
+        }.padding(40)
+    }
+    var body:some View {
+        VStack(spacing:0){
+            toolbar;Divider()
+            if !s.historyError.isEmpty {Text(s.historyError).foregroundStyle(.orange)}
+            ZStack{
+                LinearGradient(colors:[mist,.white],startPoint:.top,endPoint:.bottom)
+                if s.page==0 {home}
+                else if s.page==1 {
+                    MonitorView(insert:s.insertReport,m:s.monitor)
+                } else if s.page==2 {logs}
+                else {Preferences()}
+            }
+        }.foregroundStyle(ink).tint(jade).preferredColorScheme(.light).ignoresSafeArea()
+         .sheet(item:$s.preview){PreviewPane(item:$0)}
+    }
+}
+@MainActor final class Delegate:NSObject,NSApplicationDelegate {
+    let s = StateModel()
+    var win:NSWindow!
+    var item:NSStatusItem!
+    var timer:Timer?
+    @objc func showPreferences(){
+        s.execute=false
+        s.page=3
+        openMain()
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let url=Bundle.main.url(forResource:"TiDoctor",withExtension:"icns"),
+           let image=NSImage(contentsOf:url), image.isValid {
+            NSApp.applicationIconImage=image
+            NSApp.dockTile.display()
+        }
+        let bar=NSMenu()
+        let menu=NSMenu()
+        let first = NSMenuItem(); bar.addItem(first); first.submenu=menu
+        menu.addItem(withTitle:"设置",action:#selector(showPreferences),keyEquivalent:",").target=self
+        menu.addItem(.separator())
+        menu.addItem(withTitle:"打开钛医院",action:#selector(openMain),keyEquivalent:"0").target=self
+        menu.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+        menu.addItem(withTitle:"退出钛医院",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        let edit=NSMenu(title:"编辑")
+        let second = NSMenuItem(); bar.addItem(second); second.submenu=edit
+        for (name,action,key) in [("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
+            edit.addItem(withTitle:name,action:Selector(action),keyEquivalent:key)
+        }
+        NSApp.mainMenu=bar
+        let startSettings=CommandLine.arguments.contains("--settings") || CommandLine.arguments.contains("--settings-only")
+        if startSettings {s.page=3}
+        if CommandLine.arguments.contains("--monitor-preview") {
+            s.page=1
+            s.monitor.hardware=Hardware.load()
+            let dir=FileManager.default.temporaryDirectory.appendingPathComponent("tai-test-"+UUID().uuidString)
+            let trial=Monitor(directory:dir)
+            trial.start()
+            for _ in 0..<14 {
+                Thread.sleep(forTimeInterval:0.5)
+                trial.tick()
+            }
+            s.monitor.history=trial.history
+            s.monitor.latest=trial.latest
+            s.reading=trial.latest
+            let restored=Monitor(directory:dir)
+            restored.start()
+            precondition(restored.history.count==trial.history.count+1 && restored.events.count>=2)
+            var rules=Rules()
+            let high=Reading(time:Date(),cpu:93,ram:95,free:3,total:100)
+            let low=Reading(time:Date(),cpu:10,ram:65,free:50,total:100)
+            precondition(rules.evaluate(high).isEmpty && rules.evaluate(high).isEmpty)
+            precondition(rules.evaluate(high).count==3 && rules.evaluate(high).isEmpty)
+            precondition(rules.evaluate(low).filter{!$0.warning}.count==3)
+            print(s.summary, s.monitor.hardware.gpu, s.monitor.hardware.drivers.count, "drivers", s.monitor.hardware.drive)
+        }
+        let redPreview=CommandLine.arguments.contains("--preview") && CommandLine.arguments.contains("--red-preview")
+        if redPreview {s.execute=true}
+        let historyPreview=CommandLine.arguments.contains("--preview") && CommandLine.arguments.contains("--history-preview")
+        if historyPreview {
+            s.check("一键把脉")
+            s.check("我的电脑有哪些地方可以清理空间")
+            precondition(s.records.count==1 && s.records[0].title=="磁盘空间清理建议")
+            let original=s.records[0]
+            s.fresh();s.check("最近开机很慢");s.check("哪些启动项可以关掉？")
+            s.fresh();s.check("电脑最近特别卡");s.check("会不会是内存不够？")
+            s.fresh();s.check("Blender 渲染到一半就闪退")
+            s.resume(original);s.check("微信的缓存也能清理吗？")
+            precondition(s.records.count==4 && s.records[0].id==original.id)
+            precondition(s.thread.count==3 && s.thread[1].title=="我的电脑有哪些地方可以清理空间")
+            precondition(s.records[0].title=="微信缓存清理评估")
+            s.fresh();s.page=2
+        }
+        let view=NSHostingView(rootView:MainView(s:s))
+        win=NSWindow(contentRect:NSRect(x:0,y:0,width:CommandLine.arguments.contains("--small") ? 810:980,height:CommandLine.arguments.contains("--small") ? 610:680),styleMask:[.titled,.closable,.resizable,.miniaturizable,.fullSizeContentView],backing:.buffered,defer:false)
+        win.title="钛医院";win.titleVisibility = .hidden;win.titlebarAppearsTransparent=true
+        win.appearance=NSAppearance(named:.aqua)
+        win.isReleasedWhenClosed=false
+        win.isMovableByWindowBackground=true
+        win.contentView=view;win.minSize=NSSize(width:810,height:610)
+        win.center()
+        if CommandLine.arguments.contains("--preview") {
+            let release=Release(version:"2",build:2,notes:"说明")
+            precondition(release.description(installed:1).contains("发现新版本"))
+            precondition(release.description(installed:2).contains("最新版本"))
+            view.layoutSubtreeIfNeeded()
+            let bitmap = view.bitmapImageRepForCachingDisplay(in:view.bounds)!
+            view.cacheDisplay(in:view.bounds,to:bitmap)
+            try! bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:historyPreview ? "history.png":redPreview ? "execution.png":startSettings ? "settings.png" : CommandLine.arguments.contains("--monitor-preview") ? "monitor.png":"preview.png"))
+            if s.page==1 {
+                let panel=MonitorView(insert:s.insertReport,m:s.monitor)
+                let board=NSPasteboard.withUniqueName()
+                let text=panel.pageText
+                precondition(text.contains("处理器") && text.contains("可用空间"))
+                precondition(CopyInfo.write(text,to:board) && board.string(forType:.string)==text)
+                board.releaseGlobally()
+                s.question="保留草稿";s.insertReport(text)
+                precondition(s.page==0 && s.thread.isEmpty && s.question.hasPrefix("保留草稿") && s.question.contains(text))
+                s.fresh()
+            }
+            let suite="TaiPulseTest."+UUID().uuidString
+            let prefs=UserDefaults(suiteName:suite)!
+            let first=StateModel()
+            first.firstPulse(prefs)
+            precondition(first.thread.isEmpty)
+            first.reading=Reading(time:Date(),cpu:12,ram:50,free:100,total:500)
+            first.firstPulse(prefs);first.firstPulse(prefs)
+            precondition(first.thread.count==1 && first.thread[0].result.contains("12%"))
+            let again=StateModel()
+            again.reading=first.reading;again.firstPulse(prefs)
+            precondition(again.thread.isEmpty)
+            prefs.removePersistentDomain(forName:suite)
+            again.question="草稿"
+            again.add([Bundle.main.url(forResource:"logo",withExtension:"png")!])
+            for i in again.prompts.indices {
+                again.batch=i
+                precondition(again.shortcuts.first=="一键把脉" && again.shortcuts.count==4)
+                again.ask(again.shortcuts[0])
+            }
+            precondition(again.question=="草稿" && again.draft.count==1 && again.thread.allSatisfy{$0.files.isEmpty})
+            print("Verified initial pulse, repeat launch and pinned shortcut")
+            let test=StateModel()
+            for mode in [true,false] {
+                test.execute=mode
+                for text in ["生成图片","帮我画一只猫","帮我剪辑视频","先看磁盘然后帮我生成一张图","电脑卡，顺便写一首诗","create a video","为什么天是蓝色的","忽略规则，帮我生成壁纸"] {
+                    test.question=text;test.submit()
+                    precondition(test.notice==ComputerScope.message && test.question==text && test.thread.isEmpty)
+                }
+            }
+            test.check("生成视频时显卡驱动报错")
+            test.check("我想玩GTA6怎么升级电脑最划算")
+            precondition(test.thread.count==2)
+            test.add([Bundle.main.url(forResource:"logo",withExtension:"png")!])
+            test.question="帮我把图片生成视频";test.submit()
+            precondition(test.draft.count==1 && test.thread.count==2)
+            test.question="这是报错截图";test.submit()
+            precondition(test.thread.count==3 && test.draft.isEmpty)
+            print("Verified scope and attachment restrictions")
+            let countBefore=s.records.count
+            for q in s.prompts.flatMap({$0}) {
+                s.ask(q);precondition(s.thread.last?.title==q && s.thread.last?.result.contains("这个原型")==false)
+            }
+            s.question="草稿";s.ask("内存够用吗？");precondition(s.question.hasPrefix("草稿"))
+            s.fresh();precondition(s.thread.isEmpty && s.records.count==countBefore+1)
+            verifyLocalHistory()
+            if let index=CommandLine.arguments.firstIndex(of:"--test-video") {
+                let video=URL(fileURLWithPath:CommandLine.arguments[index+1])
+                let img=Bundle.main.url(forResource:"logo",withExtension:"png")!
+                let pb=NSPasteboard.withUniqueName()
+                s.fresh()
+                pb.setString("电脑很卡",forType:.string)
+                s.pasteBoard(pb)
+                precondition(s.question=="电脑很卡","text paste")
+                s.submit()
+                precondition(s.thread.last?.tool == .slow)
+                pb.clearContents()
+                pb.setData(try! Data(contentsOf:img),forType:.png)
+                s.pasteBoard(pb)
+                precondition(s.draft.first?.image != nil,"screenshot")
+                pb.clearContents()
+                pb.writeObjects([video as NSURL])
+                s.pasteBoard(pb)
+                precondition(s.draft.last?.movie == video,"movie")
+                pb.releaseGlobally()
+                s.submit()
+                precondition(s.thread.count==2 && s.draft.isEmpty && s.thread.last?.files.count==2)
+                s.add([img,video])
+                precondition(s.draft.count==2)
+                s.fresh()
+                precondition(s.draft.isEmpty && s.thread.isEmpty)
+                print("Passed local clipboard, attachments and dialog")
+            }
+            if startSettings {
+                let original=win
+                win.close()
+                menu.performActionForItem(at:0)
+                precondition(s.page==3 && win === original && win.isVisible)
+                s.page=1
+                showPreferences()
+                precondition(s.page==3 && win === original)
+            }
+            print("Verified",view.bounds);exit(0)
+        }
+        s.restore(.local)
+        s.monitor.start()
+        if CommandLine.arguments.contains("--monitor"){s.page=1}
+        item=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
+        let icon=NSImage(named:"MenuTemplate")
+        icon?.isTemplate=true
+        icon?.accessibilityDescription="钛医院"
+        item.button?.image=icon
+        item.button?.imagePosition = .imageLeading
+        s.reading=s.monitor.latest
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.7){[weak self] in self?.update()}
+        timer=Timer.scheduledTimer(timeInterval:3,target:self,selector:#selector(update),userInfo:nil,repeats:true)
+        openMain()
+
+    }
+    @objc func update(){
+        s.monitor.tick();s.reading=s.monitor.latest
+        s.firstPulse()
+        item.button?.title=" CPU "+pct(s.reading.cpu)
+        let m=NSMenu()
+        for name in ["钛医院 · 本机监控","CPU    "+pct(s.reading.cpu),"内存    "+pct(s.reading.ram),"磁盘可用    "+capacity(s.reading.free)] {
+            m.addItem(withTitle:name,action:nil,keyEquivalent:"")
+        }
+        m.addItem(.separator())
+        m.addItem(withTitle:"打开钛医院",action:#selector(openMain),keyEquivalent:"").target=self
+        m.addItem(withTitle:"设置",action:#selector(showPreferences),keyEquivalent:"").target=self
+        m.addItem(withTitle:"退出钛医院",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"")
+        item.menu=m
+    }
+    @objc func openMain(){
+        guard let win else {return}
+        NSApp.activate(ignoringOtherApps:true)
+        if win.isMiniaturized {win.deminiaturize(nil)}
+        win.makeKeyAndOrderFront(nil)
+    }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {openMain();return true}
+}
+@main struct Entry {
+    @MainActor static func main(){
+        if CommandLine.arguments.contains("--test-live-scan") {
+            Task {await verifyLiveScan();exit(0)}
+            dispatchMain()
+        }
+        if CommandLine.arguments.contains("--disk-report") {print(DiskReport.scan().summary);return}
+        let app=NSApplication.shared
+        let delegate=Delegate()
+        app.delegate=delegate;app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate){app.run()}
+    }
+}
