@@ -70,7 +70,7 @@ func verifyQwen() async {
     precondition(!test.contains("example") && !test.contains("abc") && !test.contains("10.0"))
     let start=Date()
     do {
-        let reply=try await Qwen.consult("我的电脑有哪些地方可以清理空间？",route:.disk,status:"",
+        let reply=try await Qwen.consult("我的电脑有哪些地方可以清理空间？",status:"",
             fixture:"系统盘 200 GB，已用 170 GB，可用 30 GB。下载 12 GB，用户缓存 3 GB，用户日志 0 GB，Xcode 构建缓存 0 GB，其他及未归类 155 GB。")
         print(reply.tool ?? "no tool",reply.input,reply.output,Date().timeIntervalSince(start),reply.text)
         if reply.tool != "disk_summary" {exit(1)}
@@ -133,4 +133,58 @@ func verifyQwen() async {
     let intact=try db.stats()
     precondition(intact==before)
     print("Verified SQLite rollback, restart, Chinese FTS, retention, snapshots, export, erase and import")
+}
+
+import AppKit
+import CoreServices
+
+extension Delegate {
+    func verifyBackground() {
+        let event=NSAppleEventDescriptor(eventClass:AEEventClass(kCoreEventClass),eventID:AEEventID(kAEQuitApplication),
+                                         targetDescriptor:nil,returnID:AEReturnID(kAutoGenerateReturnID),transactionID:AETransactionID(kAnyTransactionID))
+        precondition(!Self.systemQuit(event))
+        for reason in [kAEReallyLogOut,kAERestart,kAEShutDown,kAEQuitAll] {
+            event.setParam(NSAppleEventDescriptor(typeCode:OSType(reason)),forKeyword:AEKeyword(kAEQuitReason))
+            precondition(Self.systemQuit(event))
+        }
+        s.question="保留这份草稿"
+        NSApp.terminate(nil)
+        precondition(!win.isVisible && NSApp.activationPolicy() == .accessory)
+        DispatchQueue.main.asyncAfter(deadline:.now()+3.6) { [self] in
+            precondition(item.isVisible && timer?.isValid==true && s.monitor.history.count>=2)
+            let menu=item.menu!
+            menu.performActionForItem(at:menu.indexOfItem(withTitle:"打开钛医院"))
+            precondition(win.isVisible && NSApp.activationPolicy() == .regular && s.question=="保留这份草稿")
+            background()
+            menu.performActionForItem(at:menu.indexOfItem(withTitle:"设置"))
+            precondition(win.isVisible && s.page==3)
+            print("Verified background monitoring, draft, reopen, settings and system quit reasons")
+            fflush(stdout)
+            menu.performActionForItem(at:menu.indexOfItem(withTitle:"退出钛医院"))
+            preconditionFailure("Status menu did not terminate")
+        }
+    }
+}
+
+func verifyStartup() async {
+    do {
+        let actual=StartupReport.read()
+        print(actual.summary)
+        let invalid:Qwen.JSON=["id":"invalid","function":["name":"startup_items","arguments":"{\"path\":\"/\"}"]]
+        do {_=try Qwen.validate([invalid]);preconditionFailure()} catch {}
+        let q="开机启动了什么？"
+        let sample="传统登录项接口返回 3 项。个人代理配置 4 项，其中有 2 项已加载。传统接口不覆盖全部现代后台项目。不能证明本次开机实际运行过。"
+        let first=try await Qwen.consult(q,status:"",fixture:sample)
+        guard first.tool?.contains("startup_items")==true else {print("Missing startup tool",first.text);exit(1)}
+        let saved=Record(tool:.boot,title:q,result:first.text,provider:Qwen.label,localDetails:"private-fixture-name",evidence:first.evidence)
+        let turns=try JSONDecoder().decode([Record].self,from:JSONEncoder().encode([saved]))
+        let context=try JSONSerialization.data(withJSONObject:Qwen.context(turns))
+        precondition(!String(decoding:context,as:UTF8.self).contains("private-fixture-name"))
+        let follow="为啥不能读取登录项？"
+        let second=try await Qwen.consult(follow,status:"",turns:turns,fixture:sample)
+        print(first.tool ?? "none",first.input+first.output,first.text)
+        print(second.tool ?? "none",second.input+second.output,second.text)
+        precondition(first.text != second.text && !second.text.contains("当时只读检查摘要"))
+    } catch Qwen.Failure.http(let code) {print("HTTP",code);exit(1)}
+    catch {print("Startup check failed",type(of:error),(error as NSError).code);exit(1)}
 }

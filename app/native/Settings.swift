@@ -83,12 +83,12 @@ struct Preferences:View {
                     }
                     if !result.isEmpty {Text(result).foregroundStyle(.secondary)}
                     DisclosureGroup("本版更新记录",isExpanded:$notes){
-                        Text("• 新增 SQLite 电脑档案、快照与备份恢复。\n• 支持查看本机配置、资源曲线和事件告警。\n• 问诊支持图片、视频与剪贴板附件。").lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
+                        Text("• 默认使用 Qwen4-Max，支持连续追问和启动项检查。\n• 支持查看本机配置、资源曲线和事件告警。\n• 问诊支持图片、视频与剪贴板附件。").lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
                     }
                     Divider()
                     Label("关于我们",systemImage:"info.circle").font(.headline)
                     Text("钛医院是一款中文电脑管家，帮助您了解电脑状态，通过问答排查使用中遇到的问题。").lineSpacing(4)
-                    Text("本机监控数据保存在这台 Mac 上。文字问诊在本机保存，可在问诊记录中清空。选择 Qwen4-Max 后，本次问题和必要的统计摘要（含按需查询的历史指标）会发送至百炼北京。附件只供预览，不执行清理。").foregroundStyle(.secondary).lineSpacing(4)
+                    Text("本机监控数据保存在这台 Mac 上。文字问诊在本机保存，可在问诊记录中清空。默认使用 Qwen4-Max，将本次问题、同次问诊最近 4 轮中的云端对话及按需统计发送至百炼北京。启动项详细名单仅保存在本机，可手动选择本地诊断。附件只供预览，不执行清理。").foregroundStyle(.secondary).lineSpacing(4)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(24)
           }.frame(maxWidth:720).background(.white,in:RoundedRectangle(cornerRadius:16))
            .overlay(RoundedRectangle(cornerRadius:16).stroke(jade.opacity(0.15)))

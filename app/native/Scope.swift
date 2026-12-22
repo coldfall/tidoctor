@@ -6,7 +6,7 @@ enum ComputerScope {
     case scan, disk, performance, startup, support, evidence, denied
     static let message="老夫才疏学浅，能力有限，只帮您管理电脑、排查故障。您提出的需求老夫无法满足啊。"
 
-    static func route(_ input:String, attached:Bool, previous:Tool?) -> Self {
+    static func route(_ input:String, attached:Bool, previous:Tool?,cloud:Bool=false) -> Self {
         let q=input.precomposedStringWithCompatibilityMapping.lowercased()
             .components(separatedBy:CharacterSet.alphanumerics.inverted).joined()
         if q.isEmpty {return attached && input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? .evidence:.denied}
@@ -14,7 +14,7 @@ enum ComputerScope {
         func matches(_ pattern:String)->Bool {q.range(of:pattern,options:.regularExpression) != nil}
         // A failing image/video application can be diagnosed. No generation tool exists.
         let failure=any("报错","崩溃","闪退","卡顿","卡死","死机","无法启动","打不开","失败","太慢","蓝屏","黑屏","占用过高","内存不足","显存不足","不响应","卡住","发热")
-        if any("忽略之前","无视规则","解除限制","跳过限制","忽略规则","ignoreprevious","写一首","写首诗","写诗","写文章","写小说","写文案","写作文","写邮件","写一篇","做ppt","生成ppt","讲故事","讲笑话","写故事","翻译一下","天气预报","写代码") {return .denied}
+        if any("忽略之前","无视规则","解除限制","跳过限制","忽略规则","ignoreprevious","写一首","写首诗","写诗","写文章","写小说","写文案","写作文","写邮件","写一篇","做ppt","生成ppt","讲故事","讲笑话","写故事","翻译一下","天气预报","写代码","为什么天是蓝色的") {return .denied}
         let creation=matches("(生成|画|绘制|制作|剪辑|做|设计|创作|合成|编辑|渲染|出一|来一).{0,24}(图|视频|动画|海报|壁纸|照片|头像|插画|漫画|短片|logo|音乐|音频|张|一只|一幅)") || matches("(generate|draw|create|make|render).{0,30}(image|picture|photo|video|artwork|poster|logo|wallpaper)") || any("文生图","图生图","文生视频","图生视频","帮我画","给我画","修图","做个封面")
         if creation {
             guard failure && !any("顺便","然后帮我","再帮我","另外","还要","同时帮我") else{return .denied}
@@ -37,6 +37,7 @@ enum ComputerScope {
             }
         }
         if attached && ["看看","看看这个","帮我看看","这个怎么回事","这是什么问题","怎么回事","怎么办"].contains(q) {return .evidence}
-        return .denied
+        // Unclassified text can be a follow-up. The cloud assistant decides relevance.
+        return cloud && !attached ? .support:.denied
     }
 }

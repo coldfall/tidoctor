@@ -1,6 +1,7 @@
 import ServiceManagement
 import SwiftUI
 import AppKit
+import CoreServices
 
 enum Tool: String, Codable, CaseIterable {
     case scan = "电脑把脉", disk = "磁盘空间", slow = "卡顿排查", boot = "启动项目", monitor = "系统监控", log = "诊断记录"
@@ -41,7 +42,9 @@ struct Record: Identifiable, Codable {
     var result: String
     var files:[Attachment] = []
     var provider:String?
-    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider}
+    var localDetails:String?
+    var evidence:String?
+    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence}
 }
 @MainActor final class StateModel: ObservableObject {
     @Published var tool = Tool.scan
@@ -112,6 +115,12 @@ struct Record: Identifiable, Codable {
     func pulse(first:Bool=false) {
         let saved=draft
         draft=[]
+        if !first && model==Qwen.label {
+            defer {draft=saved}
+            guard scanning==nil else{notice="已有检查进行中，请稍后再试。";return}
+            startCloud("一键把脉",route:.scan)
+            return
+        }
         let previous=tool
         tool = .scan
         let heading=first ? "首次自动把脉":"一键把脉"
@@ -136,7 +145,7 @@ struct Record: Identifiable, Codable {
     }
     func check(_ input:String) {
         let q = input.trimmingCharacters(in:.whitespacesAndNewlines)
-        let route=ComputerScope.route(q,attached:!draft.isEmpty,previous:thread.last?.tool)
+        let route=ComputerScope.route(q,attached:!draft.isEmpty,previous:thread.last?.tool,cloud:model==Qwen.label)
         guard route != .denied else {notice=ComputerScope.message;return}
         question = ""
         notice=""
@@ -188,7 +197,19 @@ struct Record: Identifiable, Codable {
             record(title,"老夫看了当前的本机读数。"+summary+"。")
         case .disk: break
         case .slow: record(title,summary+"。最近记录的 CPU 峰值为 "+pct(monitor.history.compactMap{$0.cpu}.max())+"，仅凭这些数据还不能确定卡顿原因。")
-        case .boot: record(title,"老夫暂时无法完整读取登录项。请在「系统设置 → 通用 → 登录项」中查看登录时打开的应用和允许在后台运行的项目。")
+        case .boot:
+            guard scanning==nil else {question=q;notice="已有检查进行中，请稍后再试。";return}
+            execute=false
+            record(title,"上次启动项检查未完成。")
+            guard let id=thread.last?.id else{return}
+            scanning=id
+            if CommandLine.arguments.contains("--preview") {stopScan();return}
+            let worker=Task.detached(priority:.utility){StartupReport.read()}
+            scanTask=Task {
+                let result=await withTaskCancellationHandler(operation:{await worker.value},onCancel:{worker.cancel()})
+                guard !Task.isCancelled,scanning==id else{return}
+                completeScan(id,result.summary,details:result.names)
+            }
         default: break
         }
     }
@@ -205,24 +226,27 @@ struct Record: Identifiable, Codable {
         case .denied,.evidence:return
         }
         execute=false
+        let prior=Array(thread.suffix(4))
         record(q,"上次云端问诊未完成。",provider:Qwen.label)
         guard let id=thread.last?.id else{return}
         scanning=id
         let status=summary
-        let historical=wantsHistory(q) && (route == .performance || route == .disk)
-        let trend=historical ? ((try? archive?.trend()) ?? ""):nil
+        let trend=try? archive?.trend()
         let started=Date()
         scanTask=Task {
             let message:String
             do {
-                let reply=try await Qwen.consult(q,route:route,status:status,trend:trend)
+                let reply=try await Qwen.consult(q,status:status,trend:trend,turns:prior)
                 guard scanning==id,!Task.isCancelled else{return}
                 do {try archive?.usage(id,reply,Date().timeIntervalSince(started))}
                 catch {monitor.storageError=true}
-                let source=reply.tool==nil ? "未调用本机工具":reply.tool=="disk_summary" ? "已读取目录占用摘要":reply.tool=="daily_metrics" ? "已读取历史指标汇总":"已读取系统指标"
-                message=reply.text.replacingOccurrences(of:"**",with:"")+"\n\n"+source+" · "+String(reply.input+reply.output)+" Token"
+                let tools=reply.tool?.split(separator:",").compactMap{Qwen.Diagnostic(rawValue:String($0))} ?? []
+                let source=tools.isEmpty ? "本轮未调用工具":tools.map(\.title).joined(separator:"、")
+                message=reply.text.replacingOccurrences(of:"**",with:"")+"\n\n"+source+" · 用量 "+String(reply.input+reply.output)+" Token"
+                completeScan(id,message,details:reply.localDetails,evidence:reply.evidence)
+                return
             } catch Qwen.Failure.config {
-                message="未找到有效的本地百炼配置，请检查项目 source 目录下的密钥 CSV。"
+                message="未找到有效的本地百炼配置，请检查电脑档案目录中的 qwen.csv 或开发项目的密钥配置。"
             } catch Qwen.Failure.http(let code) {
                 message="百炼请求失败（HTTP "+String(code)+"），请检查模型权限、额度或稍后再试。"
             } catch {
@@ -254,12 +278,14 @@ struct Record: Identifiable, Codable {
         scanTask?.cancel()
         if let id=scanning {completeScan(id,"已取消检查。未删除文件。")}
     }
-    private func completeScan(_ id:UUID,_ message:String) {
+    private func completeScan(_ id:UUID,_ message:String,details:String?=nil,evidence:String?=nil) {
         scanning=nil;scanTask=nil
         guard let i=records.firstIndex(where:{$0.turns.contains(where:{$0.id==id})}) else{return}
         var turns=records[i].turns
         guard let j=turns.firstIndex(where:{$0.id==id}) else{return}
         turns[j].result=message
+        turns[j].localDetails=details
+        turns[j].evidence=evidence
         records[i]=Consultation(first:turns[0],turns:turns)
         if thread.first?.id==turns[0].id {thread=turns}
         save(records[i])
@@ -382,15 +408,25 @@ struct MainView:View {
                     if s.scanning==r.id {
                         HStack {
                             ProgressView().controlSize(.small)
-                            Text(r.provider==nil ? "正在统计下载、缓存和日志…":"Qwen4-Max 正在问诊…")
+                            Text(r.provider != nil ? "Qwen4-Max 正在问诊…":r.tool == .boot ? "正在核对登录项和后台服务…":"正在统计下载、缓存和日志…")
                             Button("取消"){s.stopScan()}
                         }
                     } else {
                         Text(r.result).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
+                        if let details=r.localDetails,!details.isEmpty {
+                            if let login=details.components(separatedBy:"\n\n").first,login.hasPrefix("登录时打开") {
+                                Text(login).font(.callout).foregroundStyle(jade).fixedSize(horizontal:false,vertical:true)
+                            }
+                            DisclosureGroup("启动项明细 · 仅本机显示"){
+                                ScrollView {
+                                    Text(details).font(.callout).lineSpacing(3).frame(maxWidth:.infinity,alignment:.leading)
+                                }.frame(height:180)
+                            }
+                        }
                         if s.thread.last?.id==r.id && r.files.isEmpty && s.draft.isEmpty && s.question.isEmpty && s.scanning==nil {
-                            if r.tool == .scan || r.tool == .disk {
+                            if r.localDetails==nil && (r.tool == .scan || r.tool == .disk) {
                                 Button(r.tool == .scan ? "查看磁盘空间":"重新检查磁盘"){s.check("查看磁盘空间")}
-                            } else if r.tool == .boot {
+                            } else if r.tool == .boot || r.localDetails != nil {
                                 Button("查看系统登录项"){SMAppService.openSystemSettingsLoginItems()}
                             }
                         }
@@ -474,7 +510,7 @@ struct MainView:View {
                 Text(s.execute ? "试用版暂不执行文件操作":"只读检查，不修改文件")
                     .foregroundColor(s.execute ? danger:ink.opacity(0.75)).font(.system(size:13,weight:.medium))
                 Spacer()
-                Text(s.model==Qwen.label ? "百炼北京 · 发送本次问题及按需统计（含历史指标），请勿输入隐私":"文字问诊存于本机 · 附件仅预览").foregroundStyle(.secondary).font(.caption)
+                Text(s.model==Qwen.label ? "百炼北京 · 本次问题、同次问诊近 4 轮云端对话及按需统计":"文字问诊存于本机 · 附件仅预览").foregroundStyle(.secondary).font(.caption)
             }.padding(.horizontal,2)
         }.padding(.horizontal,38).padding(.bottom,22).frame(maxWidth:980)
     }
@@ -539,6 +575,29 @@ struct MainView:View {
     var win:NSWindow!
     var item:NSStatusItem!
     var timer:Timer?
+    private var quittingFromStatus=false
+    @objc func quitFromStatus() {
+        quittingFromStatus=true
+        NSApp.terminate(nil)
+        quittingFromStatus=false
+    }
+    static func systemQuit(_ event:NSAppleEventDescriptor?) -> Bool {
+        guard let event,event.eventID==AEEventID(kAEQuitApplication),
+              let reason=event.paramDescriptor(forKeyword:AEKeyword(kAEQuitReason)) ??
+                         event.attributeDescriptor(forKeyword:AEKeyword(kAEQuitReason)) else{return false}
+        return [kAEQuitAll,kAEShutDown,kAERestart,kAEReallyLogOut,kAELogOut].contains(reason.typeCodeValue)
+    }
+    func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+        if quittingFromStatus || item == nil || Self.systemQuit(NSAppleEventManager.shared().currentAppleEvent) {
+            return .terminateNow
+        }
+        background()
+        return .terminateCancel
+    }
+    @objc func background() {
+        win.orderOut(nil)
+        NSApp.setActivationPolicy(.accessory)
+    }
     @objc func showPreferences(){
         s.execute=false
         s.page=3
@@ -557,7 +616,7 @@ struct MainView:View {
         menu.addItem(.separator())
         menu.addItem(withTitle:"打开钛医院",action:#selector(openMain),keyEquivalent:"0").target=self
         menu.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
-        menu.addItem(withTitle:"退出钛医院",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        menu.addItem(withTitle:"转入后台监控",action:#selector(background),keyEquivalent:"q").target=self
         let edit=NSMenu(title:"编辑")
         let second = NSMenuItem(); bar.addItem(second); second.submenu=edit
         for (name,action,key) in [("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
@@ -721,8 +780,12 @@ struct MainView:View {
             }
             print("Verified",view.bounds);exit(0)
         }
-        s.restore(.local)
-        if s.archive != nil {s.monitor.start()} else {s.monitor.storageError=true}
+        let testing=CommandLine.arguments.contains("--test-background")
+        if !testing {
+            s.model=Qwen.label
+            s.restore(.local)
+            if s.archive != nil {s.monitor.start()} else {s.monitor.storageError=true}
+        }
         if CommandLine.arguments.contains("--monitor"){s.page=1}
         item=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         let icon=NSImage(named:"MenuTemplate")
@@ -731,14 +794,18 @@ struct MainView:View {
         item.button?.image=icon
         item.button?.imagePosition = .imageLeading
         s.reading=s.monitor.latest
+        renderMenu()
         DispatchQueue.main.asyncAfter(deadline:.now()+0.7){[weak self] in self?.update()}
         timer=Timer.scheduledTimer(timeInterval:3,target:self,selector:#selector(update),userInfo:nil,repeats:true)
         openMain()
-
+        if testing {DispatchQueue.main.async {self.verifyBackground()}}
     }
     @objc func update(){
         s.monitor.tick();s.reading=s.monitor.latest
-        s.firstPulse()
+        if !CommandLine.arguments.contains("--test-background") {s.firstPulse()}
+        renderMenu()
+    }
+    private func renderMenu(){
         item.button?.title=" CPU "+pct(s.reading.cpu)
         let m=NSMenu()
         for name in ["钛医院 · 本机监控","CPU    "+pct(s.reading.cpu),"内存    "+pct(s.reading.ram),"磁盘可用    "+capacity(s.reading.free)] {
@@ -747,11 +814,12 @@ struct MainView:View {
         m.addItem(.separator())
         m.addItem(withTitle:"打开钛医院",action:#selector(openMain),keyEquivalent:"").target=self
         m.addItem(withTitle:"设置",action:#selector(showPreferences),keyEquivalent:"").target=self
-        m.addItem(withTitle:"退出钛医院",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"")
+        m.addItem(withTitle:"退出钛医院",action:#selector(quitFromStatus),keyEquivalent:"").target=self
         item.menu=m
     }
     @objc func openMain(){
         guard let win else {return}
+        if NSApp.activationPolicy() != .regular {NSApp.setActivationPolicy(.regular)}
         NSApp.activate(ignoringOtherApps:true)
         if win.isMiniaturized {win.deminiaturize(nil)}
         win.makeKeyAndOrderFront(nil)
@@ -762,6 +830,15 @@ struct MainView:View {
     @MainActor static func main(){
         if CommandLine.arguments.contains("--test-archive") {
             do {try verifyArchive();return} catch {print("Archive check failed",error);exit(1)}
+        }
+        if CommandLine.arguments.contains("--check-config") {
+            guard (try? Qwen.credentials()) != nil else {exit(1)}
+            print("Qwen configuration readable")
+            return
+        }
+        if CommandLine.arguments.contains("--test-startup") {
+            Task {await verifyStartup();exit(0)}
+            dispatchMain()
         }
         if CommandLine.arguments.contains("--test-qwen") {
             Task {await verifyQwen();exit(0)}
