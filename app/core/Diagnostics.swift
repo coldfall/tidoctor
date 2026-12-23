@@ -6,6 +6,7 @@ enum Diagnostic:String,CaseIterable,Codable {
 
     case processes="process_list", memory="memory_pressure", io="disk_io"
     case network="network_status", battery="battery_status", crashes="crash_logs"
+    case security="security_status"
 
     var title:String {
         switch self {
@@ -19,6 +20,7 @@ enum Diagnostic:String,CaseIterable,Codable {
         case .network:return "网络连接状态"
         case .battery:return "电池状态"
         case .crashes:return "近期崩溃记录"
+        case .security:return "系统安全状态"
         }
     }
 }

@@ -47,7 +47,10 @@ final class Qwen:ConsultationModel {
 
     init() throws {
         (url,key)=try Self.credentials()
-        session=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
+        let config=URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest=35
+        config.timeoutIntervalForResource=55
+        session=URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
     }
     deinit { RuntimeLog.write("model session closing"); session.invalidateAndCancel(); RuntimeLog.write("model session closed") }
 
@@ -83,6 +86,7 @@ final class Qwen:ConsultationModel {
     }
 
     func respond(to messages:[ChatMessage],tools:[Diagnostic:String], onText: @escaping @Sendable (String) async -> Void) async throws ->ModelResponse {
+        RuntimeLog.write("model request preparation started")
         var body:JSON=["model":modelID,"messages":messages.map(Self.encode),"enable_thinking":false,"max_tokens":650,
                        "stream":true,"stream_options":["include_usage":true]]
         if !tools.isEmpty {
@@ -95,11 +99,15 @@ final class Qwen:ConsultationModel {
             }
             body["tools"]=definitions
         }
-        var req=URLRequest(url:url,timeoutInterval:40)
+        var req=URLRequest(url:url,timeoutInterval:35)
         req.httpMethod="POST"
         req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         req.setValue("application/json",forHTTPHeaderField:"Content-Type")
         req.httpBody=try JSONSerialization.data(withJSONObject:body)
+        RuntimeLog.write("model request preparation finished")
+        if CommandLine.arguments.contains("--test-cloud-preflight") {
+            return ModelResponse(text:"请求准备完成")
+        }
         let started=Date()
         RuntimeLog.write("model request started tools=\(tools.count)")
         do {

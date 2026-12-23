@@ -49,7 +49,7 @@ final class HistoryStore {
             try fm.setAttributes([.posixPermissions:0o600],ofItemAtPath:url.path)
             try sql("PRAGMA trusted_schema=OFF")
             let version=try sql("PRAGMA user_version")[0][0]
-            guard version=="0" || version=="1" else {throw Problem.invalid}
+            guard version=="0" || version=="1" || version=="2" else {throw Problem.invalid}
             try sql("PRAGMA journal_mode=WAL")
             try sql("PRAGMA synchronous=NORMAL")
             try sql("PRAGMA secure_delete=ON")
@@ -62,10 +62,16 @@ final class HistoryStore {
                     try sql("CREATE INDEX event_time ON events(time)")
                     try sql("CREATE TABLE daily(day TEXT PRIMARY KEY, n INTEGER, cpu_avg REAL, cpu_max INTEGER, ram_avg REAL, ram_max INTEGER, free_min INTEGER)")
                     try sql("CREATE TABLE snapshots(kind TEXT, time REAL, payload TEXT, PRIMARY KEY(kind,time))")
+                    try sql("CREATE TABLE pulses(time REAL, kind TEXT, payload TEXT, PRIMARY KEY(time,kind))")
                     try sql("CREATE TABLE usage(id TEXT PRIMARY KEY, time REAL, model TEXT, input INTEGER, output INTEGER, seconds REAL, tool TEXT)")
                     try sql("CREATE TABLE notes(id TEXT PRIMARY KEY, body TEXT)")
                     try migrate()
-                    try sql("PRAGMA user_version=1")
+                    try sql("PRAGMA user_version=2")
+                }
+            } else if version=="1" {
+                try transaction {
+                    try sql("CREATE TABLE pulses(time REAL, kind TEXT, payload TEXT, PRIMARY KEY(time,kind))")
+                    try sql("PRAGMA user_version=2")
                 }
             }
         } catch {sqlite3_close(db);db=nil;throw error}
@@ -150,6 +156,46 @@ final class HistoryStore {
     func snapshot(_ kind:String,_ payload:String,changedOnly:Bool=true)throws {
         if changedOnly,try sql("SELECT payload FROM snapshots WHERE kind=? ORDER BY time DESC LIMIT 1",[kind]).first?.first==payload {return}
         try sql("INSERT INTO snapshots VALUES(?,?,?)",[kind,String(Date().timeIntervalSince1970),payload])
+        try sql("DELETE FROM snapshots WHERE kind=? AND time NOT IN (SELECT time FROM snapshots WHERE kind=? ORDER BY time DESC LIMIT 30)",[kind,kind])
+    }
+    func snapshotTimes()throws->[String:Date] {
+        try open()
+        return try sql("SELECT kind,max(time) FROM snapshots GROUP BY kind").reduce(into:[:]) {$0[$1[0]]=Date(timeIntervalSince1970:Double($1[1]) ?? 0)}
+    }
+    func pulse(_ report:PulseReport)throws {
+        try open()
+        try transaction {
+            try sql("INSERT OR REPLACE INTO pulses VALUES(?,?,?)",[String(report.time.timeIntervalSince1970),report.trigger,try Self.json(report)])
+            try sql("DELETE FROM pulses WHERE rowid NOT IN (SELECT rowid FROM pulses ORDER BY time DESC LIMIT 200)")
+        }
+    }
+    func pulseCount()throws->Int {try sql("SELECT count(*) FROM pulses").first?.first.flatMap(Int.init) ?? 0}
+    func hasCompletedPulse()throws->Bool {
+        try open()
+        let rows=try sql("""
+            SELECT payload FROM pulses
+            WHERE CASE WHEN json_valid(payload) THEN
+                json_extract(payload,'$.finished') IS NOT NULL AND coalesce(json_extract(payload,'$.cancelled'),0)=0
+            ELSE 0 END ORDER BY time DESC LIMIT 1
+            """)
+        return rows.contains { row in
+            guard let report=try? JSONDecoder().decode(PulseReport.self,from:Data(row[0].utf8)) else{return false}
+            return report.finished != nil && !report.cancelled && PulseCheck.routine.allSatisfy{report.checks[$0.rawValue] != nil}
+                && report.checks.values.contains(where:{$0.isDone})
+        }
+    }
+    func saveCheck(_ check:PulseCheck,_ outcome:CheckOutcome)throws {
+        guard outcome.isDone else {return}
+        try snapshot("pulse."+check.rawValue,try Self.json(outcome),changedOnly:false)
+    }
+    func latestChecks()throws->[PulseCheck:CheckOutcome] {
+        try open()
+        var result=[PulseCheck:CheckOutcome]()
+        for check in PulseCheck.allCases {
+            if let row=try sql("SELECT payload FROM snapshots WHERE kind=? ORDER BY time DESC LIMIT 1",["pulse."+check.rawValue]).first,
+               let outcome=try? JSONDecoder().decode(CheckOutcome.self,from:Data(row[0].utf8)) {result[check]=outcome}
+        }
+        return result
     }
     func needsDisk()throws ->Bool {
         try sql("SELECT 1 FROM snapshots WHERE kind='disk' AND time>=? LIMIT 1",[String(Calendar.current.startOfDay(for:Date()).timeIntervalSince1970)]).isEmpty
@@ -159,7 +205,7 @@ final class HistoryStore {
     }
     func stats()throws ->String {
         let r=try sql("SELECT (SELECT count(*) FROM sessions),(SELECT count(*) FROM samples),(SELECT count(*) FROM events),(SELECT count(*) FROM snapshots),(SELECT count(*) FROM daily),coalesce(sum(input+output),0) FROM usage")[0]
-        return "问诊 "+r[0]+" 次 · 采样 "+r[1]+" 条 · 事件 "+r[2]+" 条 · 快照 "+r[3]+" 份 · 日报 "+r[4]+" 天 · "+r[5]+" Token"
+        return "问诊 "+r[0]+" 次 · 采样 "+r[1]+" 条 · 事件 "+r[2]+" 条 · 快照 "+r[3]+" 份 · 日报 "+r[4]+" 天"
     }
     func trend()throws ->String {
         let rows=try sql("SELECT date(day),round(cpu_avg,1),CAST(cpu_max AS INTEGER),round(ram_avg,1),CAST(ram_max AS INTEGER),free_min FROM daily ORDER BY day DESC LIMIT 7")
@@ -170,7 +216,7 @@ final class HistoryStore {
 }
 
 extension HistoryStore {
-    private static let tables=["sessions","samples","events","snapshots","daily","usage","notes"]
+    private static let tables=["sessions","samples","events","snapshots","pulses","daily","usage","notes"]
     func export(to out:URL)throws {
         guard out.resolvingSymlinksInPath() != url.resolvingSymlinksInPath() else{throw Problem.invalid}
         let temp=out.deletingLastPathComponent().appendingPathComponent(UUID().uuidString+".sqlite")
@@ -189,7 +235,7 @@ extension HistoryStore {
         defer {try? fm.removeItem(at:temp)}
         try sql("ATTACH DATABASE ? AS incoming",[temp.path])
         defer {_=try? sql("DETACH DATABASE incoming")}
-        guard try sql("PRAGMA incoming.user_version")==[["1"]],try sql("PRAGMA incoming.quick_check")==[["ok"]] else{throw Problem.invalid}
+        guard try sql("PRAGMA incoming.user_version")==[["2"]],try sql("PRAGMA incoming.quick_check")==[["ok"]] else{throw Problem.invalid}
         try transaction {
             for table in Self.tables {
                 let definition="sqlite_master WHERE type='table' AND name=?"

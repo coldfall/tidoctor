@@ -1,5 +1,32 @@
 import Foundation
 
+// Each shortcut maps to one shipped diagnostic. Availability is supplied by the platform.
+enum SkillPrompts {
+    static let examples:[(Diagnostic,String)] = [
+        (.system,"电脑现在运行正常吗？"),
+        (.disk,"哪些目录占用空间最多？"),
+        (.startup,"开机启动了什么？"),
+        (.processes,"哪些进程占用 CPU 最多？"),
+        (.memory,"内存够用吗？"),
+        (.io,"磁盘读写忙吗？"),
+        (.network,"网络连接状态正常吗？"),
+        (.battery,"电池健康怎么样？"),
+        (.crashes,"最近有哪些崩溃记录？"),
+        (.history,"昨天的 CPU 占用高吗？"),
+        (.security,"我的电脑安全设置怎么样？")
+    ]
+    static func batches(available:Set<Diagnostic>)->[[String]] {
+        let questions=examples.filter{available.contains($0.0)}.map{$0.1}
+        guard !questions.isEmpty else{return []}
+        return stride(from:0,to:questions.count,by:3).map { start in
+            (0..<min(3,questions.count)).map{questions[(start+$0)%questions.count]}
+        }
+    }
+    static func diagnostic(for question:String)->Diagnostic? {
+        examples.first{$0.1==question}?.0
+    }
+}
+
 // Executable plans consist only of registered read-only diagnostic identifiers.
 // Markdown is documentation; it is never evaluated as instructions or code.
 struct SkillPlan: Codable, Equatable {

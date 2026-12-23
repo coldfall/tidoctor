@@ -46,6 +46,7 @@ struct Hardware:Codable {
     var memory=ProcessInfo.processInfo.physicalMemory
     var cpu="读取中…",machine="读取中…",drive="读取中…",os="",cores=""
     var gpu=[String](),drivers=[Driver]()
+    var displays:[String]?
     var ready=false
     static func run(_ path:String,_ args:[String])->Data {
         let p=Process(),pipe=Pipe()
@@ -69,6 +70,18 @@ struct Hardware:Codable {
         let data=run("/usr/sbin/system_profiler",["SPDisplaysDataType","SPStorageDataType","-json","-timeout","12"])
         let info=(try? JSONSerialization.jsonObject(with:data)) as? [String:[[String:Any]]] ?? [:]
         for g in info["SPDisplaysDataType"] ?? [] {
+            if let screens=g["spdisplays_ndrvs"] as? [[String:Any]] {
+                for screen in screens {
+                    guard let name=screen["_name"] as? String else{continue}
+                    let resolution=screen["_spdisplays_resolution"] as? String ?? screen["spdisplays_resolution"] as? String
+                    h.displays=(h.displays ?? [])+[name+(resolution.map{"  ·  "+$0} ?? "")]
+                }
+            }
+            let resolution=(g["_spdisplays_resolution"] as? String) ?? (g["spdisplays_resolution"] as? String)
+            if g["sppci_model"] == nil,let name=g["_name"] as? String {
+                h.displays=(h.displays ?? [])+[name+(resolution.map{"  ·  "+$0} ?? "")]
+                continue
+            }
             let model=g["sppci_model"] as? String ?? g["_name"] as? String ?? "未知显卡"
             let memory=(g["spdisplays_vram"] as? String) ?? (g["spdisplays_vram_shared"] as? String).map{"共享上限 "+$0} ?? "系统共享或未报告"
             h.gpu.append(model+"  ·  "+memory)
@@ -297,7 +310,7 @@ struct MonitorView:View {
     var r:Reading {m.latest}
     var specs:[(String,String)] {[
         ("系统",h.os+"  ·  "+h.machine),("处理器",h.cpu),("核心",h.cores),
-        ("物理内存","\(ProcessInfo.processInfo.physicalMemory/1073741824) GB")
+        ("物理内存",memoryCapacity(ProcessInfo.processInfo.physicalMemory))
     ]}
     var diskInfo:[(String,String)] {[
         ("设备",h.drive),("已占用",pct(r.used)+"  ·  共 "+capacity(r.total)),("可用空间",capacity(r.free))

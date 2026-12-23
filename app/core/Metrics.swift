@@ -1,6 +1,6 @@
 import Foundation
 
-struct Reading:Codable {
+struct Reading:Codable,Equatable {
     let time:Date
     let cpu:Int?
     let ram:Int?
@@ -11,6 +11,12 @@ struct Reading:Codable {
 }
 func pct(_ value:Int?)->String { value.map{"\($0)%"} ?? "—" }
 func capacity(_ bytes:Int64)->String {bytes<0 ? "—":String(format:"%.1f GB",Double(bytes)/1e9)}
+// Physical memory specifications conventionally use powers of two.
+func memoryCapacity(_ bytes:UInt64)->String {
+    let gib=Double(bytes)/1_073_741_824
+    if gib.rounded()==gib {return String(format:"%.0f GB",gib)}
+    return String(format:"%.1f GB",gib)
+}
 
 struct MonitorEvent:Codable,Identifiable {
     var id=UUID()

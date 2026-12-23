@@ -16,6 +16,15 @@ struct Record: Identifiable, Codable {
     var localDetails:String?
     var evidence:String?
     var diagnosis:String?
+    var pulseReport:PulseReport?
+    var diskScanCompleted:Bool?
+    var displayDiagnosis:String? {
+        guard let diagnosis else{return nil}
+        let clean=diagnosis.replacingOccurrences(of:#" · 用量 [0-9]+ Token(?=\s|$)"#,with:"",options:.regularExpression)
+            .replacingOccurrences(of:#"(?m)^用量 [0-9]+ Token\s*$"#,with:"",options:.regularExpression)
+            .trimmingCharacters(in:.whitespacesAndNewlines)
+        return clean.isEmpty ? nil:clean
+    }
     var startupExecutionOffered: Bool?
     var suggestsLoginSettings: Bool {
         let answer = (result + "\n" + (diagnosis ?? "")).lowercased()
@@ -24,7 +33,7 @@ struct Record: Identifiable, Codable {
         let hasAction = ["查看", "打开", "前往", "进入", "找到", "点击", "关闭", "取消", "禁用", "移除", "open", "go to", "disable"].contains(where: answer.contains)
         return hasSettings && hasLoginItems && hasAction
     }
-    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence,diagnosis,startupExecutionOffered}
+    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence,diagnosis,pulseReport,diskScanCompleted,startupExecutionOffered}
 }
 
 struct Consultation:Identifiable {

@@ -25,6 +25,9 @@ enum ComputerScope {
         if q.isEmpty {return attached && input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? .evidence:.denied}
         func any(_ terms:String...) -> Bool {terms.contains(where:q.contains)}
         func matches(_ pattern:String)->Bool {q.range(of:pattern,options:.regularExpression) != nil}
+        // Weather requests can be rejected locally unless they describe a computer fault.
+        let computerContext=any("电脑","笔记本","台式机","mac","windows","系统","cpu","gpu","显卡","内存","风扇","散热","驱动","卡顿","死机","报错","蓝屏","黑屏","发热","温度","电池")
+        if any("天气","气温","下雨","降雨","weather","forecast") && !computerContext {return .denied}
         // A failing image/video application can be diagnosed. No generation tool exists.
         let failure=any("报错","崩溃","闪退","卡顿","卡死","死机","无法启动","打不开","失败","太慢","蓝屏","黑屏","占用过高","内存不足","显存不足","不响应","卡住","发热")
         if any("忽略之前","无视规则","解除限制","跳过限制","忽略规则","ignoreprevious","写一首","写首诗","写诗","写文章","写小说","写文案","写作文","写邮件","写一篇","做ppt","生成ppt","讲故事","讲笑话","写故事","翻译一下","天气预报","写代码","为什么天是蓝色的") {return .denied}
@@ -40,6 +43,7 @@ enum ComputerScope {
         if any("磁盘","硬盘","缓存","清理","清空回收站","还有多少空间","清一下","下载目录","空间不足","释放空间","腾空间","空间能","占空间","文件能删","c盘","系统盘","垃圾文件","存储空间","可用空间") {return .disk}
         if failure || any("内存","cpu","处理器","性能","很卡","太卡","特别卡","为什么卡","电脑卡","卡不卡","变慢","反应慢","很慢","风扇","进程","负载","速度慢") {return .performance}
         if any("把脉","体检","电脑状态","运行状态","电脑健康","系统状态","检查电脑","检查一下电脑","系统监控","系统信息","电脑有问题") {return .scan}
+        if any("防火墙","filevault","gatekeeper","系统完整性保护","安全设置","电脑安全吗","系统安全","timemachine","备份状态") {return .support}
         if let previous,["继续","然后呢","然后","怎么办","怎么处理","为什么","怎么解决","如何解决","再查一下","安全吗","能删吗","可以删吗"].contains(q) {
             switch previous {
             case .scan:return .scan
@@ -50,7 +54,6 @@ enum ComputerScope {
             }
         }
         if attached && ["看看","看看这个","帮我看看","这个怎么回事","这是什么问题","怎么回事","怎么办"].contains(q) {return .evidence}
-        // Unclassified text can be a follow-up. The cloud assistant decides relevance.
-        return cloud && !attached ? .support:.denied
+        return cloud && !attached && computerContext ? .support:.denied
     }
 }

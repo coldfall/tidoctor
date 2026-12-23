@@ -2,6 +2,51 @@ import ServiceManagement
 import SwiftUI
 import AppKit
 import CoreServices
+import Darwin
+
+// All versioned bundles share this lock and the same local archive.
+private enum AppInstance {
+    static let bundleID="local.taiyiyuan.prototype"
+    static let reopen=Notification.Name("local.taiyiyuan.prototype.reopen")
+    private static var descriptor:Int32 = -1
+
+    @MainActor static func acquire(at location:URL?=nil)->Bool {
+        let directory=location ?? URL.applicationSupportDirectory.appendingPathComponent("TiDoctor",isDirectory:true)
+        do {try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])}
+        catch {return false}
+        descriptor=Darwin.open(directory.appendingPathComponent("instance.lock").path,O_CREAT|O_RDWR,0o600)
+        guard descriptor>=0 else{return false}
+        guard flock(descriptor,LOCK_EX|LOCK_NB)==0 else {
+            Darwin.close(descriptor);descriptor = -1
+            return false
+        }
+        return true
+    }
+
+    @MainActor static func existing()->NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier:bundleID)
+            .filter{$0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated}
+            .sorted{($0.launchDate ?? .distantPast)<($1.launchDate ?? .distantPast)}.first
+    }
+
+    @MainActor static func requestOpen(_ app:NSRunningApplication?) {
+        if let url=app?.bundleURL {
+            let config=NSWorkspace.OpenConfiguration()
+            config.activates=true
+            config.createsNewApplicationInstance=false
+            NSWorkspace.shared.openApplication(at:url,configuration:config) {_,_ in}
+        } else {
+            DistributedNotificationCenter.default().postNotificationName(reopen,object:nil,userInfo:nil,deliverImmediately:true)
+        }
+    }
+
+    @MainActor static func forwardAndExit(_ app:NSRunningApplication?) {
+        requestOpen(app)
+        // Allow the workspace request to reach LaunchServices before exiting.
+        RunLoop.main.run(until:Date().addingTimeInterval(0.8))
+        exit(0)
+    }
+}
 
 extension Tool {
     var icon: String {
@@ -44,6 +89,7 @@ extension Tool {
     @Published var historyError=""
     private(set) var archive:HistoryStore?
     private var scanTask:Task<Void,Never>?
+    private var cloudDeadline:Task<Void,Never>?
     func restore(_ store:HistoryStore) {
         do {records=try store.load();media=[:];archive=store;monitor.store=store;historyError=""}
         catch {archive=nil;historyError="历史读取失败，已暂停保存以保护原文件。"}
@@ -58,7 +104,7 @@ extension Tool {
         guard !records.isEmpty else{return}
         do {try archive?.clearHistory()}
         catch {historyError="清空失败，请检查存储权限。";return}
-        scanTask?.cancel();scanTask=nil;scanning=nil
+        scanTask?.cancel();scanTask=nil;cloudDeadline?.cancel();cloudDeadline=nil;scanning=nil;pulseWorker?.cancel();pulseWorker=nil;pulseReport=nil;pulseDone=false
         streamingAnswer = ""; streamingStatus = ""
         media=[:];records=[];thread=[];execute=false;historyError=""
     }
@@ -87,8 +133,8 @@ extension Tool {
     func navigate(_ next:Tool) {
         tool = next; execute = false; question = ""
     }
-    func record(_ title:String,_ text:String,provider:String?=nil,startupExecutionOffered:Bool?=nil) {
-        let r = Record(tool:tool,title:title,result:text,files:draft.map{$0.movie==nil ? .image:.movie},provider:provider,startupExecutionOffered:startupExecutionOffered)
+    func record(_ title:String,_ text:String,provider:String?=nil,startupExecutionOffered:Bool?=nil,diagnosis:String?=nil) {
+        let r = Record(tool:tool,title:title,result:text,files:draft.map{$0.movie==nil ? .image:.movie},provider:provider,diagnosis:diagnosis,startupExecutionOffered:startupExecutionOffered)
         if !draft.isEmpty {media[r.id]=draft}
         draft=[];thread.append(r)
         let session=Consultation(first:thread.first ?? r,turns:thread)
@@ -102,35 +148,98 @@ extension Tool {
         tool=thread.last?.tool ?? .scan
         page=0;execute=false
     }
-    let prompts = [
-        ["电脑为什么卡？","哪些文件能清理？","开机启动了什么？"],
-        ["CPU 占用高吗？","内存够用吗？","磁盘还剩多少？"],
-        ["缓存能清多少？","启动项有哪些？","电脑为什么卡？"]
-    ]
+    let prompts = SkillPrompts.batches(available:Set(SkillLibrary.officialCapabilities().keys))
     @Published var batch=0
-    var shortcuts:[String] {["一键把脉"]+prompts[batch]}
+    var shortcuts:[String] {["一键把脉"]+(prompts.isEmpty ? []:prompts[batch % prompts.count])}
+    @Published private(set) var pulseReport:PulseReport?
+    @Published private(set) var pulseDone=false
+    @Published private(set) var startupPulsePrompt=false
+    private var pulseWorker:Task<Void,Never>?
+    private var startupPulseChecked=false
     func pulse(first:Bool=false) {
-        guard !executionInProgress else { return }
+        guard !executionInProgress, scanning==nil else {notice="已有检查进行中，请稍后再试。";return}
         let saved=draft
         draft=[]
-        if !first && model==Qwen.label {
-            defer {draft=saved}
-            guard scanning==nil else{notice="已有检查进行中，请稍后再试。";return}
-            startCloud("一键把脉",route:.scan)
-            return
-        }
         let previous=tool
         tool = .scan
-        let heading=first ? "首次自动把脉":"一键把脉"
-        record(heading,"老夫看了当前的本机读数。"+summary+"。"+(first ? "本次只读检查未修改您的文件。":""))
+        let heading=first ? "启动自动把脉":"一键把脉"
+        record(heading,"上次把脉未完成。")
+        guard let id=thread.last?.id else {tool=previous;draft=saved;return}
+        scanning=id
+        var report=PulseReport(trigger:first ? "首次启动":"手动",reading:reading)
+        if CommandLine.arguments.contains("--preview") {
+            let final=PulseReport.compose(report)
+            do {try archive?.pulse(final)} catch {historyError="把脉记录保存失败，近期内容可能丢失。"}
+            completeScan(id,final.summary+(first ? "本次只读检查未修改您的文件。":""),diagnosis:final.details)
+            tool=previous;draft=saved
+            return
+        }
+        let last=(try? archive?.latestChecks()) ?? [:]
+        let history=monitor.history
+        let reading=self.reading
+        pulseReport=report
+        let (stream,continuation)=AsyncStream<PulseEvent>.makeStream()
+        pulseWorker=Task.detached(priority:.utility) {
+            for check in PulseCheck.routine {
+                if Task.isCancelled {break}
+                let outcome=await MacPulse.run(check,reading:reading,history:history)
+                continuation.yield(.outcome(check,outcome))
+            }
+            continuation.yield(.finished(cancelled:Task.isCancelled))
+            continuation.finish()
+        }
+        scanTask=Task {
+            for await event in stream {
+                guard scanning==id else {return}
+                switch event {
+                case .outcome(let check,var outcome):
+                    if outcome.status == .failed,let kept=last[check] {
+                        outcome.previous=kept.time
+                        if let detail=kept.detail {outcome.detail="上次成功结果：\n"+detail}
+                    }
+                    report.checks[check.rawValue]=outcome
+                    let outcomes=Dictionary(uniqueKeysWithValues:PulseCheck.allCases.compactMap { key in
+                        report.checks[key.rawValue].map{(key,$0)}
+                    })
+                    report.notices=MacPulse.notices(outcomes,reading:reading)
+                    do {
+                        try archive?.saveCheck(check,outcome)
+                        try archive?.pulse(report)
+                    } catch {historyError="把脉记录保存失败，近期内容可能丢失。"}
+                    pulseReport=report
+                case .finished(let cancelled):
+                    report.cancelled=cancelled
+                    report.reading=reading
+                    let final=PulseReport.compose(report)
+                    do {try archive?.pulse(final)} catch {historyError="把脉记录保存失败，近期内容可能丢失。"}
+                    completeScan(id,final.summary+(first ? "\n本次只读检查未修改您的文件。":""),diagnosis:final.details,pulseReport:final)
+                    pulseDone=true
+                    pulseWorker=nil
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds:900_000_000)
+                        pulseReport=nil;pulseDone=false
+                    }
+                    return
+                }
+            }
+        }
         tool=previous
         draft=saved
     }
-    func firstPulse(_ defaults:UserDefaults = .standard) {
-        let key="completedInitialPulse"
-        guard !defaults.bool(forKey:key),reading.cpu != nil,reading.ram != nil,reading.total>0 else{return}
+    func firstPulse() {
+        guard !startupPulseChecked,reading.cpu != nil,reading.ram != nil,reading.total>0,
+              let archive else{return}
+        startupPulseChecked=true
+        do {
+            if try !archive.hasCompletedPulse() {startupPulsePrompt=true}
+        } catch {
+            historyError="无法检查把脉档案，请检查本机存储。"
+        }
+    }
+    func beginStartupPulse() {
+        guard startupPulsePrompt else{return}
+        startupPulsePrompt=false
         pulse(first:true)
-        defaults.set(true,forKey:key)
     }
     func ask(_ text:String) {
         if text=="一键把脉" {pulse()}
@@ -148,6 +257,12 @@ extension Tool {
         if offered && scanning == nil {
             question = ""; notice = ""; execute = false; tool = .boot
             record(q, "可以。请点击执行并确认要关闭的登录启动应用，老夫会在您同意后处理并复查结果。", startupExecutionOffered: true)
+            return
+        }
+        if model != Qwen.label && draft.isEmpty,let diagnostic=SkillPrompts.diagnostic(for:q),
+           SkillLibrary.officialCapabilities()[diagnostic] != nil {
+            question="";notice=""
+            startSuggested(q,diagnostic:diagnostic)
             return
         }
         let route=ComputerScope.route(q,attached:!draft.isEmpty,previous:thread.last?.tool,cloud:model==Qwen.label)
@@ -219,7 +334,32 @@ extension Tool {
         }
     }
 
-    func startCloud(_ q:String,route:ComputerScope, testModel:(any ConsultationModel)? = nil) {
+    private func startSuggested(_ question:String,diagnostic:Diagnostic) {
+        guard scanning==nil else {notice="已有检查进行中，请稍后再试。";return}
+        switch diagnostic {
+        case .disk,.io:tool = .disk
+        case .startup:tool = .boot
+        case .processes,.memory:tool = .slow
+        default:tool = .monitor
+        }
+        if CommandLine.arguments.contains("--preview") {record(question,"预览检查");return}
+        record(question,"本次检查未完成，请重新检查。")
+        guard let id=thread.last?.id else{return}
+        scanning=id
+        let source=MacDiagnostics(status:summary,trend:try? archive?.trend())
+        let worker=Task.detached(priority:.utility) {try await source.read(diagnostic)}
+        scanTask=Task {
+            do {
+                let result=try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{worker.cancel()})
+                guard !Task.isCancelled,scanning==id else{return}
+                completeScan(id,result.summary,details:result.localDetails,evidence:diagnostic.title)
+            } catch {
+                if scanning==id {completeScan(id,"本次检查未能完成，请稍后重试。")}
+            }
+        }
+    }
+
+    func startCloud(_ q:String,route:ComputerScope, testModel:(any ConsultationModel)? = nil,deadlineSeconds:Double=60) {
         guard scanning==nil else {question=q;notice="已有检查进行中，请稍后再试。";return}
         guard q.count<=3000 else {question=q;notice="云端问诊请限制在 3000 字以内。";return}
         switch route {
@@ -241,11 +381,29 @@ extension Tool {
         let status=summary
         let trend=try? archive?.trend()
         let started=Date()
+        cloudDeadline=Task { @MainActor in
+            do {try await Task.sleep(nanoseconds:UInt64(max(0.01,deadlineSeconds)*1_000_000_000))}
+            catch {return}
+            guard scanning==id else{return}
+            scanTask?.cancel()
+            let partial=streamingAnswer.isEmpty ? "" : streamingAnswer+"\n\n"
+            completeScan(id,partial+"问诊等待时间过长，已自动结束。请检查网络后重试，或切换本地诊断。")
+        }
         scanTask=Task {
             let message:String
             do {
+                RuntimeLog.write("consultation model initialization started")
                 let model:any ConsultationModel = try testModel ?? Qwen()
-                let reply=try await ConsultationEngine.consult(q,turns:prior,model:model,source:MacDiagnostics(status:status,trend:trend)) { [weak self] progress in
+                RuntimeLog.write("consultation model initialized")
+                let checks=try? archive?.latestChecks()
+                RuntimeLog.write("consultation archive checks loaded")
+                var archiveContext:String?
+                if let checks {
+                    archiveContext=MacPulse.archiveSummary(checks)
+                }
+                let diagnosticsSource=MacDiagnostics(status:status,trend:trend,archive:archiveContext)
+                RuntimeLog.write("consultation source prepared")
+                let reply=try await ConsultationEngine.consult(q,turns:prior,model:model,source:diagnosticsSource) { [weak self] progress in
                     await self?.receive(progress, for: id)
                 }
                 RuntimeLog.write("consultation response received id=\(id.uuidString) active=\(scanning==id) cancelled=\(Task.isCancelled)")
@@ -264,7 +422,7 @@ extension Tool {
                 RuntimeLog.write("flow source ready")
                 message=reply.text.replacingOccurrences(of:"**",with:"")
                 RuntimeLog.write("flow message ready")
-                let metadata=source+" · 用量 "+String(reply.input+reply.output)+" Token"
+                let metadata=source
                 RuntimeLog.write("flow metadata ready")
                 var diagnosis=metadata
                 if let detail=reply.diagnosis, !detail.isEmpty {
@@ -278,6 +436,8 @@ extension Tool {
                 message="未找到有效的本地百炼配置，请检查电脑档案目录中的 qwen.csv 或开发项目的密钥配置。"
             } catch Qwen.Failure.http(let code) {
                 message="百炼请求失败（HTTP "+String(code)+"），请检查模型权限、额度或稍后再试。"
+            } catch let error as URLError where error.code == .timedOut {
+                message="云端请求超时，已结束本次问诊。请检查网络后重试。"
             } catch {
                 message="云端问诊未完成，请检查网络或切换本地诊断。"
             }
@@ -319,12 +479,13 @@ extension Tool {
             if !Task.isCancelled && scanning==id {
                 do {try archive?.snapshot("disk",HistoryStore.json(result),changedOnly:false)}
                 catch {monitor.storageError=true}
-                completeScan(id,result.summary)
+            completeScan(id,result.summary,diskScanCompleted:true)
             }
         }
     }
     func stopScan() {
         guard !executionInProgress else { return }
+        if pulseReport != nil {pulseWorker?.cancel();return}
         scanTask?.cancel()
         if let id=scanning {RuntimeLog.write("consultation cancelled id=\(id.uuidString)")}
         if let id=scanning {
@@ -354,7 +515,8 @@ extension Tool {
         }
     }
 
-    private func completeScan(_ id:UUID,_ message:String,details:String?=nil,evidence:String?=nil,diagnosis:String?=nil) {
+    private func completeScan(_ id:UUID,_ message:String,details:String?=nil,evidence:String?=nil,diagnosis:String?=nil,pulseReport:PulseReport?=nil,diskScanCompleted:Bool?=nil) {
+        cloudDeadline?.cancel();cloudDeadline=nil
         scanning=nil;scanTask=nil
         streamingAnswer = ""; streamingStatus = ""
         guard let i=records.firstIndex(where:{$0.turns.contains(where:{$0.id==id})}) else{return}
@@ -364,6 +526,8 @@ extension Tool {
         turns[j].localDetails=details
         turns[j].evidence=evidence
         turns[j].diagnosis=diagnosis
+        turns[j].pulseReport=pulseReport
+        turns[j].diskScanCompleted=diskScanCompleted
         records[i]=Consultation(first:turns[0],turns:turns)
         if thread.first?.id==turns[0].id {thread=turns}
         save(records[i])
@@ -376,6 +540,215 @@ let mist = Color(red:0.938,green:0.977,blue:0.964)
 func art(_ id:String)->some View {
     Image(nsImage:NSImage(contentsOf:Bundle.main.url(forResource:id,withExtension:"png")!)!).resizable().scaledToFit()
 }
+
+private struct PulseRings:View {
+    @State private var pulse=false
+    var body:some View {
+        ZStack {
+            Circle().stroke(jade.opacity(0.35),lineWidth:2).frame(width:108,height:108).scaleEffect(pulse ? 1.3:0.95).opacity(pulse ? 0:0.8)
+            Circle().stroke(jade.opacity(0.5),lineWidth:2).frame(width:108,height:108).scaleEffect(pulse ? 1.12:0.95).opacity(pulse ? 0.05:0.9)
+        }
+        .onAppear {withAnimation(.easeOut(duration:1.6).repeatForever(autoreverses:false)){pulse=true}}
+    }
+}
+
+private struct StartupPulsePrompt:View {
+    let start:()->Void
+    var body:some View {
+        ZStack {
+            Color.black.opacity(0.22).ignoresSafeArea()
+            VStack(spacing:18) {
+                ZStack {
+                    Circle().fill(jade.opacity(0.08)).frame(width:130,height:130)
+                    Circle().stroke(jade.opacity(0.18),lineWidth:2).frame(width:116,height:116)
+                    art("taiyi").frame(width:88,height:88)
+                }
+                Text("老夫先为您的电脑做一次全面把脉，了解当前运行状况。")
+                    .font(.system(size:17,weight:.medium))
+                    .foregroundStyle(ink)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal:false,vertical:true)
+                Button("开始把脉") {start()}
+                    .buttonStyle(.borderedProminent).tint(jade)
+                    .controlSize(.large)
+            }
+            .padding(30).frame(width:410)
+            .background(.white,in:RoundedRectangle(cornerRadius:20))
+            .shadow(color:.black.opacity(0.18),radius:24,y:8)
+        }
+        .accessibilityElement(children:.contain)
+    }
+}
+
+private struct PulseSheet:View {
+    let report:PulseReport
+    let done:Bool
+    let cancel:()->Void
+    var body:some View {
+        TimelineView(.periodic(from:.now,by:1)) { timeline in
+            ZStack {
+                Color.black.opacity(0.22).ignoresSafeArea()
+                VStack(spacing:18) {
+                    ZStack {
+                        Circle().fill(jade.opacity(0.1)).frame(width:104,height:104)
+                        if !done {PulseRings()}
+                        art("taiyi").frame(width:76,height:76)
+                    }
+                    Text(done ? "把脉完成" : "老夫正在为您的电脑进行一次全面把脉，请稍候……")
+                        .font(.headline).foregroundStyle(ink)
+                    if !done {
+                        HStack(spacing:6) {
+                            Text("已完成 \(report.completed)/\(PulseCheck.routine.count) 项")
+                            if let current=report.current {Text("· 正在检查"+current.title)}
+                            Text("· 已用时 "+PulseReport.elapsed(timeline.date.timeIntervalSince(report.time)))
+                        }.font(.callout).foregroundStyle(.secondary)
+                        ProgressView(value:Double(PulseCheck.routine.filter{report.checks[$0.rawValue] != nil}.count),total:Double(PulseCheck.routine.count)).tint(jade).frame(width:330)
+                    }
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:8) {
+                            ForEach(PulseCheck.routine,id:\.rawValue) { check in
+                                PulseRow(check:check,outcome:report.checks[check.rawValue],current:!done && report.current == check,
+                                         notice:report.notices.first{$0.check == check}?.text)
+                            }
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }.frame(maxHeight:260)
+                    if !done {
+                        Button("取消检查") {cancel()}.buttonStyle(.bordered).tint(jade)
+                    }
+                }
+                .padding(28).frame(width:470)
+                .background(.white,in:RoundedRectangle(cornerRadius:20)).shadow(color:.black.opacity(0.18),radius:24,y:8)
+            }
+        }
+    }
+}
+
+private struct PulseRow:View {
+    let check:PulseCheck
+    let outcome:CheckOutcome?
+    let current:Bool
+    let notice:String?
+    var body:some View {
+        HStack(alignment:.top,spacing:10) {
+            Group {
+                if notice != nil {Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange)}
+                else if current {ProgressView().controlSize(.small)}
+                else if let outcome {
+                    switch outcome.status {
+                    case .done:Image(systemName:"checkmark.circle.fill").foregroundStyle(jade)
+                    case .failed,.cancelled:Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    case .unsupported:Image(systemName:"minus.circle").foregroundStyle(.secondary)
+                    }
+                } else {Image(systemName:"circle").foregroundStyle(.secondary)}
+            }.frame(width:18)
+            VStack(alignment:.leading,spacing:2) {
+                HStack(spacing:8) {
+                    Text(check.title).font(.callout).foregroundStyle(ink)
+                    Text(state).font(.caption).foregroundStyle(notice != nil ? .orange : .secondary)
+                }
+                if let outcome,!outcome.summary.isEmpty,outcome.status == .done || outcome.failure != nil {
+                    Text(outcome.status == .done ? outcome.summary : (outcome.failure ?? "")).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                if let notice {Text("需要留意："+notice).font(.caption).foregroundStyle(.orange)}
+            }
+            Spacer(minLength:0)
+        }
+    }
+    var state:String {
+        if notice != nil {return "发现异常"}
+        if current {return "检查中"}
+        guard let outcome else {return "等待中"}
+        switch outcome.status {
+        case .done:return "已完成"
+        case .failed:return "无法检查"
+        case .unsupported:return "不支持"
+        case .cancelled:return "已取消"
+        }
+    }
+}
+
+private struct PulseDetailsView:View {
+    let report:PulseReport
+    @State private var openChecks=Set<String>()
+    var body:some View {
+        LazyVStack(alignment:.leading,spacing:10) {
+            ForEach(PulseCheck.routine,id:\.rawValue) { check in
+                if let outcome=report.checks[check.rawValue] {
+                    let expanded=openChecks.contains(check.rawValue)
+                    VStack(alignment:.leading,spacing:5) {
+                        Button {
+                            if expanded {openChecks.remove(check.rawValue)}
+                            else {openChecks.insert(check.rawValue)}
+                        } label: {
+                            HStack(alignment:.top,spacing:6) {
+                                Image(systemName:expanded ? "chevron.down":"chevron.right").font(.caption)
+                                Text(check.title+" · "+outcome.summary).font(.callout)
+                            }.foregroundStyle(jade).contentShape(Rectangle())
+                        }.buttonStyle(.plain).textSelection(.disabled)
+                        if expanded {
+                            Text(outcome.time.formatted(date:.abbreviated,time:.standard))
+                                .font(.caption).foregroundStyle(.secondary)
+                            if let failure=outcome.failure {Text(failure).font(.callout)}
+                            if let previous=outcome.previous {
+                                Text("沿用 "+previous.formatted(date:.abbreviated,time:.shortened)+" 的数据").font(.caption)
+                            }
+                            if let detail=outcome.detail {
+                                let lines=detail.components(separatedBy:"\n")
+                                LazyVStack(alignment:.leading,spacing:3) {
+                                    ForEach(lines.indices,id:\.self) { index in
+                                        Text(lines[index]).font(.callout).textSelection(.enabled)
+                                            .frame(maxWidth:.infinity,alignment:.leading)
+                                    }
+                                }
+                            }
+                        }
+                    }.padding(.leading,8)
+                }
+            }
+        }
+    }
+}
+
+private struct LegacyPulseDetailsView:View {
+    let text:String
+    @State private var open=Set<Int>()
+    private func sections()->[(String,[String])] {
+        var result=[(String,[String])]()
+        for line in text.components(separatedBy:"\n") {
+            if PulseCheck.allCases.contains(where:{line.hasPrefix($0.title+" · ")}) {
+                result.append((line,[]))
+            } else if !result.isEmpty {
+                result[result.count-1].1.append(line)
+            }
+        }
+        return result.filter{!$0.0.hasPrefix(PulseCheck.processes.title+" · ")}
+    }
+    var body:some View {
+        let sections=sections()
+        LazyVStack(alignment:.leading,spacing:10) {
+            ForEach(sections.indices,id:\.self) { index in
+                let section=sections[index]
+                VStack(alignment:.leading,spacing:5) {
+                    Button {
+                        if open.contains(index) {open.remove(index)} else {open.insert(index)}
+                    } label: {
+                        Label(section.0,systemImage:open.contains(index) ? "chevron.down":"chevron.right")
+                            .font(.callout).foregroundStyle(jade)
+                    }.buttonStyle(.plain).textSelection(.disabled)
+                    if open.contains(index) {
+                        LazyVStack(alignment:.leading,spacing:3) {
+                            ForEach(section.1.indices,id:\.self) { line in
+                                Text(section.1[line]).font(.callout).textSelection(.enabled)
+                            }
+                        }
+                    }
+                }.padding(.leading,8)
+            }
+        }
+    }
+}
+
 struct MainView:View {
     @ObservedObject var s:StateModel
     @State private var resetAlert=false
@@ -465,22 +838,24 @@ struct MainView:View {
             }
             Spacer(minLength:14)
             HStack(spacing:9){
-                ForEach(s.prompts[s.batch],id:\.self){q in
+                ForEach(Array(s.shortcuts.dropFirst()),id:\.self){q in
                     Button {s.ask(q)} label:{
                         Text(q).padding(.horizontal,13).frame(height:33)
                             .background(.white,in:Capsule()).overlay(Capsule().stroke(jade.opacity(0.22)))
                     }
                 }
-                Button {s.batch=(s.batch+1)%s.prompts.count} label:{
-                    Label("换一批",systemImage:"arrow.triangle.2.circlepath")
-                }.padding(.leading,6)
+                if s.prompts.count>1 {
+                    Button {s.batch=(s.batch+1)%s.prompts.count} label:{
+                        Label("换一批",systemImage:"arrow.triangle.2.circlepath")
+                    }.padding(.leading,6)
+                }
             }
             Spacer(minLength:0)
             Color.clear.frame(width:116,height:1)
         }.font(.system(size:13)).buttonStyle(.plain).foregroundColor(jade)
     }
     func turn(_ r:Record, readOnly: Bool = false)->some View {
-        VStack(alignment:.leading,spacing:15){
+        VStack(alignment:.leading,spacing:18){
             if let files=s.media[r.id] {Attachments(s:s,files:files)}
             if !r.title.isEmpty {
                 Text(r.title).padding(.vertical,10).padding(.horizontal,16)
@@ -493,7 +868,7 @@ struct MainView:View {
                     Text("钛医").font(.caption).foregroundStyle(jade)
                     if s.scanning==r.id {
                         if r.provider != nil && !s.streamingAnswer.isEmpty {
-                            Text(s.streamingAnswer).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
+                            Text(s.streamingAnswer).lineSpacing(6).fixedSize(horizontal:false,vertical:true)
                         }
                         HStack {
                             ProgressView().controlSize(.small)
@@ -502,8 +877,8 @@ struct MainView:View {
                             if !readOnly && !s.executionInProgress { Button("取消"){s.stopScan()} }
                         }
                     } else {
-                        Text(r.result).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
-                        if let diagnosis = r.diagnosis, !diagnosis.isEmpty {
+                        Text(r.result).lineSpacing(6).fixedSize(horizontal:false,vertical:true)
+                        if let diagnosis = r.displayDiagnosis, !diagnosis.isEmpty {
                             let expanded = expandedDiagnoses.contains(r.id)
                             Button {
                                 if expanded { expandedDiagnoses.remove(r.id) }
@@ -517,13 +892,19 @@ struct MainView:View {
                                 }.padding(.vertical, 4).contentShape(Rectangle()).textSelection(.disabled)
                             }.buttonStyle(.plain).accessibilityValue(expanded ? "已展开" : "已收起")
                             if expanded {
-                                Text(diagnosis).font(.callout).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
+                                if let report=r.pulseReport {
+                                    PulseDetailsView(report:report)
+                                } else if r.tool == .scan && diagnosis.contains("硬件配置 · ") {
+                                    LegacyPulseDetailsView(text:diagnosis)
+                                } else {
+                                    Text(diagnosis).font(.callout).lineSpacing(5).fixedSize(horizontal:false,vertical:true)
+                                }
                             }
                         }
                         if let details = r.localDetails, !details.isEmpty {
                             if let login = details.components(separatedBy: "\n").first,
                                login.hasPrefix("登录时打开 · ") {
-                                Text(login).font(.callout).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
+                                Text(login).font(.callout).lineSpacing(5).fixedSize(horizontal:false,vertical:true)
                             }
                         }
                         if !readOnly && r.startupExecutionOffered == true && s.thread.last?.id == r.id {
@@ -545,21 +926,24 @@ struct MainView:View {
                             }.buttonStyle(.bordered)
                         }
                         if !readOnly && s.thread.last?.id==r.id && r.files.isEmpty && s.draft.isEmpty && s.question.isEmpty && s.scanning==nil {
-                            if r.localDetails==nil && (r.tool == .scan || r.tool == .disk) {
-                                Button(r.tool == .scan ? "查看磁盘空间":"重新检查磁盘"){s.check("查看磁盘空间")}
+                            if r.pulseReport?.notices.contains(where:{$0.check == .disk}) == true {
+                                Button("分析磁盘占用"){s.startScan("查看磁盘空间")}
+                            } else if r.diskScanCompleted == true {
+                                Button("重新检查磁盘"){s.startScan("查看磁盘空间")}
                             }
                         }
                     }
                 }
             }
-        }.font(.system(size:15)).textSelection(.enabled).padding(.vertical,12)
+        }.font(.system(size:15)).textSelection(.enabled).padding(.vertical,16)
     }
     var conversation:some View {
         ScrollViewReader {proxy in
             ScrollView {
                 VStack(spacing:0) {
                     ForEach(s.thread){r in turn(r).id(r.id)}
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                    .padding(.trailing,24).padding(.vertical,10)
             }.onChange(of:s.scanning){_,id in
                 if id==nil,let last=s.thread.last {proxy.scrollTo(last.id,anchor:.bottom)}
             }.onChange(of:s.streamingAnswer) { _,_ in
@@ -723,6 +1107,10 @@ struct MainView:View {
              Button("打开系统登录项") { SMAppService.openSystemSettingsLoginItems() }
              Button("取消", role: .cancel) {}
          } message: { Text("请在系统设置中查看该应用的启动选项。") }
+         .overlay {
+             if s.startupPulsePrompt {StartupPulsePrompt(start:{s.beginStartupPulse()})}
+             else if let report=s.pulseReport {PulseSheet(report:report,done:s.pulseDone,cancel:{s.stopScan()})}
+         }
     }
 }
 @MainActor final class Delegate:NSObject,NSApplicationDelegate {
@@ -731,6 +1119,10 @@ struct MainView:View {
     var item:NSStatusItem!
     var timer:Timer?
     private var quittingFromStatus=false
+    @objc private func reopenFromAnotherInstance(_ notification:Notification) {openMain()}
+    func applicationWillTerminate(_ notification:Notification) {
+        DistributedNotificationCenter.default().removeObserver(self)
+    }
     @objc func quitFromStatus() {
         quittingFromStatus=true
         NSApp.terminate(nil)
@@ -776,6 +1168,8 @@ struct MainView:View {
         openMain()
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DistributedNotificationCenter.default().addObserver(self,selector:#selector(reopenFromAnotherInstance(_:)),
+            name:AppInstance.reopen,object:nil,suspensionBehavior:.deliverImmediately)
         RuntimeLog.write("application started build=\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown")")
         let shouldShowMain = Self.shouldOpenMain(arguments: CommandLine.arguments,
                                                   event: NSAppleEventManager.shared().currentAppleEvent)
@@ -871,18 +1265,36 @@ struct MainView:View {
                 precondition(s.page==0 && s.thread.isEmpty && s.question.hasPrefix("保留草稿") && s.question.contains(text))
                 s.fresh()
             }
-            let suite="TaiPulseTest."+UUID().uuidString
-            let prefs=UserDefaults(suiteName:suite)!
+            let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer {try? FileManager.default.removeItem(at:dir)}
+            let store=HistoryStore(url:dir.appendingPathComponent("test.sqlite"))
             let first=StateModel()
-            first.firstPulse(prefs)
+            first.restore(store)
+            first.firstPulse()
             precondition(first.thread.isEmpty)
             first.reading=Reading(time:Date(),cpu:12,ram:50,free:100,total:500)
-            first.firstPulse(prefs);first.firstPulse(prefs)
+            first.firstPulse();first.firstPulse()
+            precondition(first.startupPulsePrompt && first.thread.isEmpty)
+            first.beginStartupPulse()
             precondition(first.thread.count==1 && first.thread[0].result.contains("12%"))
+            let incomplete=try! store.hasCompletedPulse()
+            precondition(!incomplete)
+            var report=PulseReport(trigger:"测试",reading:first.reading)
+            for check in PulseCheck.routine {
+                report.checks[check.rawValue]=CheckOutcome(status:.done,summary:"完成",time:Date())
+            }
+            report.cancelled=true
+            try! store.pulse(PulseReport.compose(report))
+            let cancelled=try! store.hasCompletedPulse()
+            precondition(!cancelled)
+            report.cancelled=false
+            try! store.pulse(PulseReport.compose(report))
+            let completed=try! store.hasCompletedPulse()
+            precondition(completed)
             let again=StateModel()
-            again.reading=first.reading;again.firstPulse(prefs)
-            precondition(again.thread.isEmpty)
-            prefs.removePersistentDomain(forName:suite)
+            again.restore(store)
+            again.reading=first.reading;again.firstPulse()
+            precondition(again.thread.isEmpty && !again.startupPulsePrompt)
             again.question="草稿"
             again.add([Bundle.main.url(forResource:"logo",withExtension:"png")!])
             for i in again.prompts.indices {
@@ -1041,6 +1453,44 @@ struct MainView:View {
 }
 @main struct Entry {
     @MainActor static func main(){
+        if CommandLine.arguments.contains("--test-cloud-preflight") {
+            Task { @MainActor in
+                let directory=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                let store=HistoryStore(url:directory.appendingPathComponent("test.sqlite"))
+                do {
+                    _=try store.latestChecks()
+                    try store.saveCheck(.security,CheckOutcome(status:.done,summary:"测试安全状态",time:Date()))
+                } catch {print("Preflight fixture failed");exit(1)}
+                let state=StateModel()
+                state.restore(store)
+                state.model=Qwen.label
+                state.check("哪些进程占用 CPU 最多？")
+                for _ in 0..<100 {
+                    if state.scanning==nil {break}
+                    try? await Task.sleep(nanoseconds:100_000_000)
+                }
+                let ok=state.thread.last?.result.contains("请求准备完成")==true
+                try? FileManager.default.removeItem(at:directory)
+                print("Preflight UI flow:",ok ? "OK":"failed")
+                exit(ok ? 0:1)
+            }
+            RunLoop.main.run(until:Date().addingTimeInterval(20))
+            exit(2)
+        }
+        if CommandLine.arguments.contains("--test-cloud-timeout") {
+            Task { @MainActor in
+                await verifyCloudTimeout()
+                exit(0)
+            }
+            RunLoop.main.run(until:Date().addingTimeInterval(10))
+            exit(2)
+        }
+        if let i=CommandLine.arguments.firstIndex(of:"--test-instance-lock"),i+1<CommandLine.arguments.count {
+            let directory=URL(fileURLWithPath:CommandLine.arguments[i+1],isDirectory:true)
+            guard AppInstance.acquire(at:directory) else{exit(3)}
+            if CommandLine.arguments.contains("--hold") {Thread.sleep(forTimeInterval:3)}
+            return
+        }
         if CommandLine.arguments.contains("--test-archive") {
             do {try verifyArchive();return} catch {print("Archive check failed",error);exit(1)}
         }
@@ -1071,6 +1521,14 @@ struct MainView:View {
         if args.contains("--test-skills") {
             do { try verifySkills(); return }
             catch { print("Skill checks failed", error); exit(1) }
+        }
+        if args.contains("--test-pulse") {
+            Task { @MainActor in
+                do {try await verifyPulse(); exit(0)}
+                catch {print("Pulse checks failed",error);exit(1)}
+            }
+            RunLoop.main.run(until:Date().addingTimeInterval(90))
+            exit(2)
         }
         if args.contains("--test-consultation-flow") || args.contains("--test-startup-skill") {
             let state=StateModel()
@@ -1104,6 +1562,17 @@ struct MainView:View {
             RunLoop.main.run(until:Date().addingTimeInterval(65))
             exit(2)
         }
+        if args.contains("--test-pulse-live") {
+            Task.detached {
+                await verifyPulseLive()
+                exit(0)
+            }
+            let deadline=Date().addingTimeInterval(300)
+            let timer=Timer.scheduledTimer(withTimeInterval:300,repeats:false){_ in exit(2)}
+            RunLoop.main.run(until:deadline)
+            timer.invalidate()
+            exit(2)
+        }
         if args.contains("--test-startup") || args.contains("--test-qwen") || args.contains("--test-live-scan") || args.contains("--test-health") {
             Task.detached {
                 if args.contains("--test-health") {
@@ -1121,6 +1590,11 @@ struct MainView:View {
             exit(2)
         }
         if CommandLine.arguments.contains("--disk-report") {print(DiskReport.scan().summary);return}
+        // Preview and regression commands use isolated state and may run alongside the app.
+        if !args.contains("--preview") && !args.contains(where:{$0.hasPrefix("--test-")}) {
+            if let running=AppInstance.existing() {AppInstance.forwardAndExit(running)}
+            if !AppInstance.acquire() {AppInstance.forwardAndExit(AppInstance.existing())}
+        }
         let app=NSApplication.shared
         let delegate=Delegate()
         app.delegate=delegate;app.setActivationPolicy(.accessory)

@@ -1,0 +1,5 @@
+{
+  "name": "系统安全状态",
+  "description": "只读检查 macOS 应用防火墙、FileVault、系统完整性保护和 Gatekeeper 状态，区分关闭与未能读取。",
+  "tools": ["security_status"]
+}

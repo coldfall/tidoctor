@@ -3,8 +3,13 @@ import Foundation
 struct MacDiagnostics:DiagnosticSource {
     let status:String
     let trend:String?
+    var archive:String?=nil
     let platform="macOS"
-    let guidance="传统登录项不等于全部后台项目，不要凭空断言权限不足。具体登录应用名称由客户端在回答下方显示。避免声称系统设置能列出所有启动项。"
+    var guidance:String {
+        var text="传统登录项不等于全部后台项目，不要凭空断言权限不足。具体登录应用名称由客户端在回答下方显示。避免声称系统设置能列出所有启动项。"
+        if let archive,!archive.isEmpty {text+="以下是本机最近一次本地把脉的摘要，数据带采集时间，可作为背景参考；涉及当前实时状态仍须调用工具。\n"+archive}
+        return text
+    }
     var capabilities:[Diagnostic:String] {SkillLibrary.officialCapabilities()}
 
     func read(_ tool:Diagnostic) async throws -> DiagnosticResult {
@@ -22,6 +27,7 @@ struct MacDiagnostics:DiagnosticSource {
         case .network:return MacHealth.network()
         case .battery:return MacHealth.battery()
         case .crashes:return MacHealth.crashes()
+        case .security:return DiagnosticResult(summary:SecurityReport.read().summary)
         case .system:return DiagnosticResult(summary:status)
         case .history:return DiagnosticResult(summary:trend.flatMap{$0.isEmpty ? nil:$0} ?? "没有可用的历史采样汇总")
         case .disk:

@@ -1,4 +1,30 @@
 import Foundation
+import SQLite3
+
+private struct SlowConsultationModel:ConsultationModel {
+    let modelID="slow-test"
+    let displayName="Test"
+    func respond(to messages:[ChatMessage],tools:[Diagnostic:String]) async throws ->ModelResponse {
+        try? await Task.sleep(nanoseconds:2_000_000_000)
+        return ModelResponse(text:"迟到的回答")
+    }
+}
+
+@MainActor func verifyCloudTimeout() async {
+    let state=StateModel()
+    state.model=Qwen.label
+    state.check("今天晚天气怎样")
+    precondition(state.scanning==nil && state.thread.isEmpty && !state.notice.isEmpty)
+    state.startCloud("电脑为什么卡？",route:.performance,testModel:SlowConsultationModel(),deadlineSeconds:0.1)
+    for _ in 0..<30 {
+        if state.scanning==nil {break}
+        try? await Task.sleep(nanoseconds:50_000_000)
+    }
+    precondition(state.scanning==nil && state.thread.last?.result.contains("已自动结束")==true)
+    try? await Task.sleep(nanoseconds:200_000_000)
+    precondition(state.thread.last?.result.contains("已自动结束")==true)
+    print("Verified local scope rejection and cloud deadline recovery")
+}
 
 @MainActor func verifyLocalHistory() {
     let fm=FileManager.default
@@ -63,6 +89,100 @@ import Foundation
     let records=try! store.load()
     precondition(records.count==2 && records[1].turns.last!.result.contains("未归类"))
     print("Verified cancellation, live scan across conversations and archived result")
+}
+
+@MainActor func verifyPulse() async throws {
+    let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer {try? FileManager.default.removeItem(at:dir)}
+    let store=HistoryStore(url:dir.appendingPathComponent("tidoctor.sqlite"))
+    let empty=try store.latestChecks().isEmpty
+    precondition(empty)
+    var probe=Probe()
+    let reading=probe.sample()
+    let security=await MacPulse.run(.security,reading:reading,history:[])
+    precondition(security.status == .done && !security.summary.isEmpty && security.detail?.contains("FileVault") == true)
+    try store.saveCheck(.security,security)
+    let saved=try store.latestChecks()[.security]
+    precondition(saved?.summary == security.summary && saved?.time == security.time)
+    try store.saveCheck(.security,CheckOutcome.failed("命令超时",previous:saved))
+    let kept=try store.latestChecks()[.security]
+    precondition(kept?.summary == security.summary)
+    let failed=CheckOutcome.failed("命令超时",previous:saved)
+    precondition(failed.status == .failed && failed.previous == security.time && !failed.isDone)
+    let notices=MacPulse.notices([.security:security],reading:Reading(time:Date(),cpu:95,ram:50,free:100_000_000_000,total:500_000_000_000))
+    precondition(notices.contains{$0.check == .cpu && $0.text == "处理器当前占用 95%"} && !notices.contains{$0.check == .disk})
+    let crash=CheckOutcome(status:.done,summary:"近 7 天用户诊断目录找到 11 份 IPS/Crash 报告",time:Date())
+    let noCrash=CheckOutcome(status:.done,summary:"近 7 天用户诊断目录找到 0 份 IPS/Crash 报告",time:Date())
+    let low=Reading(time:Date(),cpu:10,ram:20,free:100,total:500)
+    precondition(MacPulse.notices([.crashes:crash],reading:low).contains{$0.text.contains("11 份")})
+    precondition(MacPulse.notices([.crashes:noCrash],reading:low).isEmpty)
+    let archive=MacPulse.archiveSummary([.security:security])
+    precondition(archive.hasPrefix("系统安全（") && archive.components(separatedBy:"\n").count == 1)
+    var draft=PulseReport(trigger:"手动",reading:reading)
+    draft.checks[PulseCheck.security.rawValue]=security
+    draft.notices=notices
+    let report=PulseReport.compose(draft)
+    try store.pulse(report)
+    let count=try store.pulseCount()
+    precondition(count == 1)
+    for i in 0..<205 {try store.pulse(PulseReport(trigger:"旧记录 \(i)"))}
+    let keptPulses=try store.pulseCount()
+    precondition(keptPulses == 200)
+    var legacy:OpaquePointer?
+    let old=dir.appendingPathComponent("old.sqlite")
+    precondition(sqlite3_open(old.path,&legacy)==SQLITE_OK)
+    precondition(sqlite3_exec(legacy,"PRAGMA user_version=1; CREATE TABLE snapshots(kind TEXT, time REAL, payload TEXT, PRIMARY KEY(kind,time));",nil,nil,nil)==SQLITE_OK)
+    sqlite3_close(legacy)
+    let upgraded=HistoryStore(url:old)
+    try upgraded.pulse(PulseReport(trigger:"手动"))
+    try upgraded.saveCheck(.security,security)
+    let migrated=try upgraded.pulseCount()
+    let legacySections=try upgraded.latestChecks().count
+    precondition(migrated==1 && legacySections==1)
+    print("Verified real security check, archive fallback, notices, retention and schema upgrade")
+}
+
+@MainActor func verifyPulseLive() async {
+    let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer {try? FileManager.default.removeItem(at:dir)}
+    let store=HistoryStore(url:dir.appendingPathComponent("tidoctor.sqlite"))
+    let state=StateModel()
+    state.restore(store)
+    var probe=Probe()
+    _=probe.sample()
+    try? await Task.sleep(nanoseconds:500_000_000)
+    state.reading=probe.sample()
+    state.pulse()
+    precondition(state.pulseReport != nil && state.scanning != nil)
+    for _ in 0..<120 {
+        if (state.pulseReport?.checks.count ?? 0)>=1 {break}
+        try? await Task.sleep(nanoseconds:500_000_000)
+    }
+    state.stopScan()
+    for _ in 0..<120 {
+        if state.pulseReport==nil {break}
+        try? await Task.sleep(nanoseconds:500_000_000)
+    }
+    let partial=state.thread.last!
+    precondition(state.pulseReport==nil && partial.result.contains("本次把脉已取消") && partial.diagnosis?.isEmpty == false)
+    print("Cancel verified: "+partial.result.components(separatedBy:"\n")[0])
+    state.pulse()
+    for _ in 0..<400 {
+        if state.pulseReport==nil {break}
+        try? await Task.sleep(nanoseconds:1_000_000_000)
+    }
+    precondition(state.pulseReport==nil && state.scanning==nil)
+    let last=state.thread.last!
+    precondition(!last.result.contains("已取消") && last.diagnosis?.isEmpty == false)
+    let checks=try! store.latestChecks()
+    for check in PulseCheck.routine {
+        let saved=checks[check]
+        print(check.rawValue+": "+(saved.map{"saved · "+$0.summary} ?? "no saved snapshot")+(last.diagnosis?.contains(check.title+" · ") == true ? "" : " · MISSING IN REPORT"))
+    }
+    print(last.result)
+    print(last.diagnosis ?? "")
+    precondition(try! store.pulseCount()>=2)
+    print("Verified live pulse with cancellation and archived checks")
 }
 
 private struct SampleDiagnostics:DiagnosticSource {
@@ -260,6 +380,15 @@ func verifySkills() throws {
     let capabilities = SkillLibrary.officialCapabilities()
     precondition(Set(capabilities.keys) == Set(Diagnostic.allCases))
     precondition(capabilities[.startup]?.contains("## 何时调用") == true)
+    precondition(capabilities[.security]?.contains("## 权限") == true)
+    let security=SecurityReport.parse(firewall:"Firewall is enabled. (State = 1)",fileVault:"FileVault is Off.",
+        integrity:"System Integrity Protection status: enabled.",gatekeeper:"assessments enabled")
+    precondition(security.firewall == .enabled && security.fileVault == .disabled &&
+                 security.integrity == .enabled && security.gatekeeper == .enabled)
+    let unknown=SecurityReport.parse(firewall:"",fileVault:"Encryption in progress",
+        integrity:"System Integrity Protection status: enabled (Custom Configuration)",gatekeeper:"unavailable")
+    precondition(unknown.firewall == .unknown && unknown.fileVault == .partial &&
+                 unknown.integrity == .partial && unknown.gatekeeper == .unknown)
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let plan = SkillPlan(name: "性能检查", description: "查看系统性能", tools: [.system, .processes])
@@ -274,7 +403,7 @@ func verifySkills() throws {
     precondition(SkillLibrary.load(directory, official: false).count == 1)
     let arbitrary = Data(#"{"name":"脚本","description":"运行","tools":["shell"]}"#.utf8)
     precondition((try? JSONDecoder().decode(SkillPlan.self, from: arbitrary)) == nil)
-    print("Skills OK: ten official tools, local save and load, invalid and arbitrary tools rejected")
+    print("Skills OK: official tools, security status parsing, local save and load, invalid and arbitrary tools rejected")
 }
 
 @MainActor func verifyStartupExecution() async {
