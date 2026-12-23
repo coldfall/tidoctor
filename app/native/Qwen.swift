@@ -49,7 +49,7 @@ final class Qwen:ConsultationModel {
         (url,key)=try Self.credentials()
         session=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
     }
-    deinit {session.invalidateAndCancel()}
+    deinit { RuntimeLog.write("model session closing"); session.invalidateAndCancel(); RuntimeLog.write("model session closed") }
 
     static func encode(_ message:ChatMessage)->JSON {
         switch message {
@@ -79,7 +79,12 @@ final class Qwen:ConsultationModel {
     }
 
     func respond(to messages:[ChatMessage],tools:[Diagnostic:String]) async throws ->ModelResponse {
-        var body:JSON=["model":modelID,"messages":messages.map(Self.encode),"enable_thinking":false,"max_tokens":650]
+        try await respond(to: messages, tools: tools) { _ in }
+    }
+
+    func respond(to messages:[ChatMessage],tools:[Diagnostic:String], onText: @escaping @Sendable (String) async -> Void) async throws ->ModelResponse {
+        var body:JSON=["model":modelID,"messages":messages.map(Self.encode),"enable_thinking":false,"max_tokens":650,
+                       "stream":true,"stream_options":["include_usage":true]]
         if !tools.isEmpty {
             var definitions=[JSON]()
             for kind in Diagnostic.allCases {
@@ -95,9 +100,33 @@ final class Qwen:ConsultationModel {
         req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
         req.setValue("application/json",forHTTPHeaderField:"Content-Type")
         req.httpBody=try JSONSerialization.data(withJSONObject:body)
-        let (data,response)=try await session.data(for:req)
-        guard let http=response as? HTTPURLResponse else {throw Failure.invalid}
-        guard http.statusCode==200 else {throw Failure.http(http.statusCode)}
-        return try Self.decode(data)
+        let started=Date()
+        RuntimeLog.write("model request started tools=\(tools.count)")
+        do {
+            let (bytes, response) = try await session.bytes(for: req)
+            guard let http = response as? HTTPURLResponse else { throw Failure.invalid }
+            guard http.statusCode == 200 else { throw Failure.http(http.statusCode) }
+            var stream = QwenStream()
+            var firstText = true
+            var textChunks = 0
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                if try stream.consume(line) {
+                    textChunks += 1
+                    if firstText {
+                        RuntimeLog.write("model first text elapsed=\(Date().timeIntervalSince(started))")
+                        firstText = false
+                    }
+                    await onText(stream.text)
+                }
+                if stream.done { break }
+            }
+            let decoded = try stream.response()
+            RuntimeLog.write("model stream completed elapsed=\(Date().timeIntervalSince(started)) calls=\(decoded.calls.count) textChunks=\(textChunks)")
+            return decoded
+        } catch {
+            RuntimeLog.write("model request failed elapsed=\(Int(Date().timeIntervalSince(started))) error=\((error as NSError).domain) code=\((error as NSError).code)")
+            throw error
+        }
     }
 }

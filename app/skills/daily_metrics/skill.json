@@ -1,0 +1,7 @@
+{
+  "name": "历史指标",
+  "description": "查询最近七个有采样的往日 CPU、内存和磁盘每日汇总。",
+  "tools": [
+    "daily_metrics"
+  ]
+}

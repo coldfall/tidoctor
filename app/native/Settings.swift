@@ -1,6 +1,13 @@
 import SwiftUI
 import ServiceManagement
 
+enum AppVersion {
+    static var display: String {
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return "—" }
+        return "v" + version
+    }
+}
+
 struct Release:Decodable {
     let version:String
     let build:Int
@@ -18,7 +25,6 @@ struct Preferences:View {
     @State private var checking=false
     @State private var result=""
     @State private var notes=false
-    let version=Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
     let build=Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
     var feed:URL? {
         guard let text=Bundle.main.infoDictionary?["TaiUpdateFeed"] as? String,
@@ -57,14 +63,12 @@ struct Preferences:View {
                 art("gourd").frame(width:58,height:58).background(jade,in:RoundedRectangle(cornerRadius:13))
                 VStack(alignment:.leading,spacing:6){
                     Text("钛医院").font(.system(size:23,weight:.semibold))
-                    Text("macOS 试用版  ·  版本 \(version)（\(build)）").foregroundStyle(.secondary)
+                    Text("macOS 试用版  ·  \(AppVersion.display)").foregroundStyle(.secondary)
                 }
                 Spacer()
             }.padding(24)
             Divider()
                 VStack(alignment:.leading,spacing:18){
-                    ArchiveSettings(s:s)
-                    Divider()
                     HStack{
                         Label("登录时自动启动",systemImage:"power").font(.headline)
                         Spacer()

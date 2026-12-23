@@ -37,7 +37,10 @@ extension Tool {
     @Published var tool = Tool.scan
     @Published var model = "本地诊断"
     @Published var execute = false
+    @Published private(set) var executionInProgress = false
     @Published var scanning:UUID?
+    @Published private(set) var streamingAnswer = ""
+    @Published private(set) var streamingStatus = ""
     @Published var historyError=""
     private(set) var archive:HistoryStore?
     private var scanTask:Task<Void,Never>?
@@ -51,10 +54,12 @@ extension Tool {
         catch {historyError="问诊记录保存失败，近期内容可能丢失。"}
     }
     func clearRecords() {
+        guard !executionInProgress else { return }
         guard !records.isEmpty else{return}
         do {try archive?.clearHistory()}
         catch {historyError="清空失败，请检查存储权限。";return}
         scanTask?.cancel();scanTask=nil;scanning=nil
+        streamingAnswer = ""; streamingStatus = ""
         media=[:];records=[];thread=[];execute=false;historyError=""
     }
     @Published var records = [Consultation]()
@@ -66,11 +71,13 @@ extension Tool {
     @Published var page=0
     weak var editor:ChatText?
     func insertReport(_ text:String){
+        guard !executionInProgress else { return }
         guard !text.isEmpty else{return}
         question += (question.isEmpty ? "" : "\n\n")+text+"\n"
         notice="";execute=false;page=0
     }
     func fresh(){
+        guard !executionInProgress else { return }
         navigate(.scan);thread=[];draft=[];notice="";page=0;batch=0;editor?.window?.makeFirstResponder(editor)
     }
     @Published var question = "" { didSet {if notice==ComputerScope.message {notice=""}} }
@@ -80,8 +87,8 @@ extension Tool {
     func navigate(_ next:Tool) {
         tool = next; execute = false; question = ""
     }
-    func record(_ title:String,_ text:String,provider:String?=nil) {
-        let r = Record(tool:tool,title:title,result:text,files:draft.map{$0.movie==nil ? .image:.movie},provider:provider)
+    func record(_ title:String,_ text:String,provider:String?=nil,startupExecutionOffered:Bool?=nil) {
+        let r = Record(tool:tool,title:title,result:text,files:draft.map{$0.movie==nil ? .image:.movie},provider:provider,startupExecutionOffered:startupExecutionOffered)
         if !draft.isEmpty {media[r.id]=draft}
         draft=[];thread.append(r)
         let session=Consultation(first:thread.first ?? r,turns:thread)
@@ -90,6 +97,7 @@ extension Tool {
         save(session)
     }
     func resume(_ session:Consultation) {
+        guard !executionInProgress else { return }
         thread=session.turns
         tool=thread.last?.tool ?? .scan
         page=0;execute=false
@@ -102,6 +110,7 @@ extension Tool {
     @Published var batch=0
     var shortcuts:[String] {["一键把脉"]+prompts[batch]}
     func pulse(first:Bool=false) {
+        guard !executionInProgress else { return }
         let saved=draft
         draft=[]
         if !first && model==Qwen.label {
@@ -133,7 +142,14 @@ extension Tool {
         ["历史","过去","上周","昨天","昨日","前天","趋势","近七天","近7天","最近一周","最近七天","最近7天","上个月"].contains(where:q.contains)
     }
     func check(_ input:String) {
+        guard !executionInProgress else { return }
         let q = input.trimmingCharacters(in:.whitespacesAndNewlines)
+        let offered = draft.isEmpty && ComputerScope.requestsStartupExecution(q, previous: thread)
+        if offered && scanning == nil {
+            question = ""; notice = ""; execute = false; tool = .boot
+            record(q, "可以。请点击执行并确认要关闭的登录启动应用，老夫会在您同意后处理并复查结果。", startupExecutionOffered: true)
+            return
+        }
         let route=ComputerScope.route(q,attached:!draft.isEmpty,previous:thread.last?.tool,cloud:model==Qwen.label)
         guard route != .denied else {notice=ComputerScope.message;return}
         question = ""
@@ -203,7 +219,7 @@ extension Tool {
         }
     }
 
-    func startCloud(_ q:String,route:ComputerScope) {
+    func startCloud(_ q:String,route:ComputerScope, testModel:(any ConsultationModel)? = nil) {
         guard scanning==nil else {question=q;notice="已有检查进行中，请稍后再试。";return}
         guard q.count<=3000 else {question=q;notice="云端问诊请限制在 3000 字以内。";return}
         switch route {
@@ -216,23 +232,47 @@ extension Tool {
         }
         execute=false
         let prior=Array(thread.suffix(4))
+        streamingAnswer = ""
+        streamingStatus = "您稍等，容老夫思考一下..."
         record(q,"上次云端问诊未完成。",provider:Qwen.label)
         guard let id=thread.last?.id else{return}
         scanning=id
+        RuntimeLog.write("consultation started id=\(id.uuidString)")
         let status=summary
         let trend=try? archive?.trend()
         let started=Date()
         scanTask=Task {
             let message:String
             do {
-                let reply=try await ConsultationEngine.consult(q,turns:prior,model:try Qwen(),source:MacDiagnostics(status:status,trend:trend))
+                let model:any ConsultationModel = try testModel ?? Qwen()
+                let reply=try await ConsultationEngine.consult(q,turns:prior,model:model,source:MacDiagnostics(status:status,trend:trend)) { [weak self] progress in
+                    await self?.receive(progress, for: id)
+                }
+                RuntimeLog.write("consultation response received id=\(id.uuidString) active=\(scanning==id) cancelled=\(Task.isCancelled)")
                 guard scanning==id,!Task.isCancelled else{return}
+                RuntimeLog.write("consultation usage recording id=\(id.uuidString)")
                 do {try archive?.usage(id,reply,Date().timeIntervalSince(started))}
                 catch {monitor.storageError=true}
+                RuntimeLog.write("consultation usage recorded id=\(id.uuidString)")
                 let tools=reply.tools
-                let source=tools.isEmpty ? "本轮未调用工具":tools.map(\.title).joined(separator:"、")
-                message=reply.text.replacingOccurrences(of:"**",with:"")+"\n\n"+source+" · 用量 "+String(reply.input+reply.output)+" Token"
-                completeScan(id,message,details:reply.localDetails,evidence:reply.evidence)
+                RuntimeLog.write("flow tools ready")
+                var toolNames = [String]()
+                for diagnostic in tools {
+                    toolNames.append(diagnostic.title)
+                }
+                let source = toolNames.isEmpty ? "本轮未调用工具" : toolNames.joined(separator: "、")
+                RuntimeLog.write("flow source ready")
+                message=reply.text.replacingOccurrences(of:"**",with:"")
+                RuntimeLog.write("flow message ready")
+                let metadata=source+" · 用量 "+String(reply.input+reply.output)+" Token"
+                RuntimeLog.write("flow metadata ready")
+                var diagnosis=metadata
+                if let detail=reply.diagnosis, !detail.isEmpty {
+                    diagnosis=detail.replacingOccurrences(of:"**",with:"")+"\n\n"+metadata
+                }
+                RuntimeLog.write("flow diagnosis ready")
+                RuntimeLog.write("consultation completed id=\(id.uuidString) elapsed=\(Int(Date().timeIntervalSince(started)))")
+                completeScan(id,message,details:reply.localDetails,evidence:reply.evidence,diagnosis:diagnosis)
                 return
             } catch Qwen.Failure.config {
                 message="未找到有效的本地百炼配置，请检查电脑档案目录中的 qwen.csv 或开发项目的密钥配置。"
@@ -241,7 +281,27 @@ extension Tool {
             } catch {
                 message="云端问诊未完成，请检查网络或切换本地诊断。"
             }
-            if !Task.isCancelled && scanning==id {completeScan(id,message)}
+            RuntimeLog.write("consultation failed id=\(id.uuidString) elapsed=\(Int(Date().timeIntervalSince(started)))")
+            if !Task.isCancelled && scanning==id {
+                let partial = streamingAnswer.isEmpty ? "" : streamingAnswer + "\n\n"
+                completeScan(id,partial + message)
+            }
+        }
+    }
+
+    private func receive(_ progress: ConsultationProgress, for id: UUID) {
+        guard scanning == id, !Task.isCancelled else { return }
+        switch progress {
+        case .checking(let diagnostic):
+            streamingAnswer = ""
+            streamingStatus = "正在检查" + diagnostic.title + "…"
+        case .composing:
+            streamingAnswer = ""
+            streamingStatus = "老夫正在整理检查结果..."
+        case .answer(let text):
+            if streamingAnswer.isEmpty && !text.isEmpty { RuntimeLog.write("consultation first visible answer id=\(id.uuidString)") }
+            if streamingAnswer != text { streamingAnswer = text }
+            streamingStatus = "正在生成回答…"
         }
     }
 
@@ -264,17 +324,46 @@ extension Tool {
         }
     }
     func stopScan() {
+        guard !executionInProgress else { return }
         scanTask?.cancel()
-        if let id=scanning {completeScan(id,"已取消检查。未删除文件。")}
+        if let id=scanning {RuntimeLog.write("consultation cancelled id=\(id.uuidString)")}
+        if let id=scanning {
+            let partial = streamingAnswer.isEmpty ? "" : streamingAnswer + "\n\n"
+            completeScan(id,partial + "已取消检查。未删除文件。")
+        }
     }
-    private func completeScan(_ id:UUID,_ message:String,details:String?=nil,evidence:String?=nil) {
+    func executeStartup(_ target: StartupTarget, for offerID: UUID,
+                        operation: @escaping (StartupTarget) -> StartupExecutionResult = StartupExecution.disable) {
+        guard !executionInProgress, scanning == nil, thread.last?.id == offerID,
+              thread.last?.startupExecutionOffered == true, draft.isEmpty else { return }
+        executionInProgress = true
+        execute = true
+        tool = .boot
+        record("确认关闭「\(target.name)」的登录启动", "上次执行未完成，请重新检查登录项。")
+        guard let id = thread.last?.id else {
+            execute = false; executionInProgress = false
+            return
+        }
+        scanning = id
+        let worker = Task.detached(priority: .utility) { operation(target) }
+        scanTask = Task {
+            let result = await worker.value
+            completeScan(id, result.message + "\n已恢复安全模式。")
+            execute = false
+            executionInProgress = false
+        }
+    }
+
+    private func completeScan(_ id:UUID,_ message:String,details:String?=nil,evidence:String?=nil,diagnosis:String?=nil) {
         scanning=nil;scanTask=nil
+        streamingAnswer = ""; streamingStatus = ""
         guard let i=records.firstIndex(where:{$0.turns.contains(where:{$0.id==id})}) else{return}
         var turns=records[i].turns
         guard let j=turns.firstIndex(where:{$0.id==id}) else{return}
         turns[j].result=message
         turns[j].localDetails=details
         turns[j].evidence=evidence
+        turns[j].diagnosis=diagnosis
         records[i]=Consultation(first:turns[0],turns:turns)
         if thread.first?.id==turns[0].id {thread=turns}
         save(records[i])
@@ -290,7 +379,15 @@ func art(_ id:String)->some View {
 struct MainView:View {
     @ObservedObject var s:StateModel
     @State private var resetAlert=false
+    @State private var expandedDiagnoses = Set<UUID>()
+    @State private var expandedHistoryID: UUID?
+    @State private var startupConfirmation: StartupConfirmation?
+    @State private var startupUnavailable = false
     let danger=Color(red:0.79,green:0.12,blue:0.15)
+    init(s: StateModel, expandedHistoryID: UUID? = nil) {
+        self.s = s
+        _expandedHistoryID = State(initialValue: expandedHistoryID)
+    }
     var modeMenu:some View {
         Menu {
             Picker("操作模式",selection:$s.execute){
@@ -304,7 +401,7 @@ struct MainView:View {
                 Image(systemName:"chevron.down").font(.system(size:11,weight:.bold))
             }.font(.system(size:14,weight:.semibold)).foregroundStyle(.white)
              .frame(width:130,height:36).background(s.execute ? danger:jade,in:RoundedRectangle(cornerRadius:9))
-        }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+        }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize().disabled(s.executionInProgress)
     }
     func metric(_ icon:String,_ text:String,_ color:Color)->some View {
         HStack(spacing:5){
@@ -322,7 +419,7 @@ struct MainView:View {
                         .frame(height:54).overlay(alignment:.bottom){if s.page==i{Capsule().fill(jade).frame(height:3)}}
                 }
             }
-        }.fixedSize(horizontal:true,vertical:false)
+        }.fixedSize(horizontal:true,vertical:false).disabled(s.executionInProgress)
     }
     var toolbar:some View {
         HStack(spacing:10) {
@@ -335,7 +432,7 @@ struct MainView:View {
                 navigation(spacing:10)
             }.layoutPriority(1)
             Spacer(minLength:0)
-            Button {s.page=1;s.execute=false} label:{
+            Button {if !s.executionInProgress {s.page=1;s.execute=false}} label:{
                 HStack(spacing:9){
                     metric("cpu","CPU "+pct(s.reading.cpu),jade)
                     metric("memorychip","内存 "+pct(s.reading.ram),.blue)
@@ -382,7 +479,7 @@ struct MainView:View {
             Color.clear.frame(width:116,height:1)
         }.font(.system(size:13)).buttonStyle(.plain).foregroundColor(jade)
     }
-    func turn(_ r:Record)->some View {
+    func turn(_ r:Record, readOnly: Bool = false)->some View {
         VStack(alignment:.leading,spacing:15){
             if let files=s.media[r.id] {Attachments(s:s,files:files)}
             if !r.title.isEmpty {
@@ -395,28 +492,61 @@ struct MainView:View {
                 VStack(alignment:.leading,spacing:10) {
                     Text("钛医").font(.caption).foregroundStyle(jade)
                     if s.scanning==r.id {
+                        if r.provider != nil && !s.streamingAnswer.isEmpty {
+                            Text(s.streamingAnswer).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
+                        }
                         HStack {
                             ProgressView().controlSize(.small)
-                            Text(r.provider != nil ? "老夫正在问诊…":r.tool == .boot ? "正在核对登录项和后台服务…":"正在统计下载、缓存和日志…")
-                            Button("取消"){s.stopScan()}
+                            Text(s.executionInProgress ? "正在关闭登录启动并复查…" : r.provider != nil ? (s.streamingStatus.isEmpty ? "您稍等，容老夫思考一下..." : s.streamingStatus) : r.tool == .boot ? "正在核对登录项和后台服务…":"正在统计下载、缓存和日志…")
+                                .foregroundStyle(s.streamingAnswer.isEmpty ? ink : .secondary)
+                            if !readOnly && !s.executionInProgress { Button("取消"){s.stopScan()} }
                         }
                     } else {
                         Text(r.result).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
-                        if let details=r.localDetails,!details.isEmpty {
-                            if let login=details.components(separatedBy:"\n\n").first,login.hasPrefix("登录时打开") {
-                                Text(login).font(.callout).foregroundStyle(jade).fixedSize(horizontal:false,vertical:true)
-                            }
-                            DisclosureGroup("启动项明细 · 仅本机显示"){
-                                ScrollView {
-                                    Text(details).font(.callout).lineSpacing(3).frame(maxWidth:.infinity,alignment:.leading)
-                                }.frame(height:180)
+                        if let diagnosis = r.diagnosis, !diagnosis.isEmpty {
+                            let expanded = expandedDiagnoses.contains(r.id)
+                            Button {
+                                if expanded { expandedDiagnoses.remove(r.id) }
+                                else { expandedDiagnoses.insert(r.id) }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                                    Text(expanded ? "收起详细诊断" : "查看详细诊断")
+                                        .font(.callout).foregroundStyle(jade)
+                                }.padding(.vertical, 4).contentShape(Rectangle()).textSelection(.disabled)
+                            }.buttonStyle(.plain).accessibilityValue(expanded ? "已展开" : "已收起")
+                            if expanded {
+                                Text(diagnosis).font(.callout).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
                             }
                         }
-                        if s.thread.last?.id==r.id && r.files.isEmpty && s.draft.isEmpty && s.question.isEmpty && s.scanning==nil {
+                        if let details = r.localDetails, !details.isEmpty {
+                            if let login = details.components(separatedBy: "\n").first,
+                               login.hasPrefix("登录时打开 · ") {
+                                Text(login).font(.callout).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
+                            }
+                        }
+                        if !readOnly && r.startupExecutionOffered == true && s.thread.last?.id == r.id {
+                            Button("执行") {
+                                let options = StartupExecution.targets() ?? []
+                                let unique = options.filter { option in options.filter { $0.name == option.name }.count == 1 && !option.name.isEmpty }
+                                guard !unique.isEmpty else { startupUnavailable = true; return }
+                                var priorQuestions = [String]()
+                                for turn in s.thread { priorQuestions.append(turn.title) }
+                                let suggested = StartupExecution.suggestedTarget(unique, questions: priorQuestions)
+                                startupConfirmation = StartupConfirmation(offerID: r.id, targets: unique, suggested: suggested)
+                            }.buttonStyle(.borderedProminent).disabled(s.scanning != nil || s.executionInProgress || !s.draft.isEmpty)
+                        }
+                        if !readOnly && r.suggestsLoginSettings && !s.executionInProgress {
+                            Button {
+                                SMAppService.openSystemSettingsLoginItems()
+                            } label: {
+                                Label("打开系统登录项", systemImage: "arrow.up.right.square")
+                            }.buttonStyle(.bordered)
+                        }
+                        if !readOnly && s.thread.last?.id==r.id && r.files.isEmpty && s.draft.isEmpty && s.question.isEmpty && s.scanning==nil {
                             if r.localDetails==nil && (r.tool == .scan || r.tool == .disk) {
                                 Button(r.tool == .scan ? "查看磁盘空间":"重新检查磁盘"){s.check("查看磁盘空间")}
-                            } else if r.tool == .boot || r.localDetails != nil {
-                                Button("查看系统登录项"){SMAppService.openSystemSettingsLoginItems()}
                             }
                         }
                     }
@@ -432,6 +562,8 @@ struct MainView:View {
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)
             }.onChange(of:s.scanning){_,id in
                 if id==nil,let last=s.thread.last {proxy.scrollTo(last.id,anchor:.bottom)}
+            }.onChange(of:s.streamingAnswer) { _,_ in
+                if let id = s.scanning, s.thread.last?.id == id { proxy.scrollTo(id, anchor: .bottom) }
             }.onChange(of:s.thread.last?.id,initial:true){_,id in
                 if let id {DispatchQueue.main.async{proxy.scrollTo(id,anchor:.bottom)}}
             }
@@ -492,14 +624,14 @@ struct MainView:View {
     var home:some View {
         VStack(spacing:15){
             if s.thread.isEmpty {intro}else{conversation}
-            shortcuts
-            composer
+            shortcuts.disabled(s.executionInProgress)
+            composer.disabled(s.executionInProgress)
             HStack(spacing:9){
                 modeMenu
-                Text(s.execute ? "试用版暂不执行文件操作":"只读检查，不修改文件")
+                Text(s.executionInProgress ? "正在执行已确认的操作" : s.execute ? "等待确认具体操作":"只读检查，不修改文件")
                     .foregroundColor(s.execute ? danger:ink.opacity(0.75)).font(.system(size:13,weight:.medium))
                 Spacer()
-                Text(s.model==Qwen.label ? "百炼北京 · 本次问题、同次问诊近 4 轮云端对话及按需统计":"文字问诊存于本机 · 附件仅预览").foregroundStyle(.secondary).font(.caption)
+                Text(AppVersion.display).foregroundStyle(.secondary).font(.caption).monospacedDigit()
             }.padding(.horizontal,2)
         }.padding(.horizontal,38).padding(.bottom,22).frame(maxWidth:980)
     }
@@ -520,25 +652,49 @@ struct MainView:View {
                 Button("清空记录"){confirmClear=true}.disabled(s.records.isEmpty)
                     .alert("清空所有问诊记录？",isPresented:$confirmClear){
                         Button("取消",role:.cancel){}
-                        Button("清空",role:.destructive){s.clearRecords()}
+                        Button("清空",role:.destructive){s.clearRecords();expandedHistoryID=nil}
                     } message:{Text("将删除本机问诊历史和当前对话，无法撤销。")}
             }
-            ScrollView{
-                ForEach(filtered){r in
-                    Button {
-                        s.resume(r)
-                    } label:{
-                        HStack(spacing:14){
-                            Image(systemName:r.tool.icon).frame(width:22).foregroundColor(jade)
-                            Text(r.title).font(.system(size:14,weight:.medium)).lineLimit(1)
-                            Spacer()
-                            Text("\(r.turns.count) 条记录").foregroundStyle(.secondary).font(.caption)
-                            Text(r.date,style:.date)
-                            Text(r.date,style:.time).monospacedDigit()
-                            Image(systemName:"chevron.right").foregroundStyle(.secondary)
-                        }.padding(13).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    Divider()
+            ScrollView {
+                LazyVStack(spacing:0) {
+                    ForEach(filtered) { session in
+                        let expanded = expandedHistoryID == session.id
+                        VStack(alignment:.leading,spacing:0) {
+                            Button {
+                                expandedHistoryID = expanded ? nil : session.id
+                            } label: {
+                                HStack(spacing:14) {
+                                    Image(systemName:session.tool.icon).frame(width:22).foregroundColor(jade)
+                                    Text(session.title).font(.system(size:14,weight:.medium)).lineLimit(1)
+                                    Spacer()
+                                    Text("\(session.turns.count) 条记录").foregroundStyle(.secondary).font(.caption)
+                                    Text(session.date,style:.date)
+                                    Text(session.date,style:.time).monospacedDigit()
+                                    Image(systemName:expanded ? "chevron.down":"chevron.right").foregroundStyle(.secondary)
+                                }.padding(13).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityValue(expanded ? "已展开" : "已收起")
+                            if expanded {
+                                VStack(alignment:.leading,spacing:0) {
+                                    HStack {
+                                        Spacer()
+                                        Button { s.resume(session) } label: {
+                                            Label("继续问诊", systemImage:"arrow.right")
+                                                .font(.callout.weight(.medium)).foregroundStyle(jade)
+                                                .padding(.horizontal,12).padding(.vertical,7)
+                                                .background(.white, in: RoundedRectangle(cornerRadius:8))
+                                                .overlay(RoundedRectangle(cornerRadius:8).stroke(jade.opacity(0.28)))
+                                                .contentShape(Rectangle())
+                                        }.buttonStyle(.plain).disabled(s.executionInProgress)
+                                    }.padding(.top,12)
+                                    ForEach(session.turns) { entry in
+                                        turn(entry, readOnly: true)
+                                    }
+                                }.padding(.horizontal,16).padding(.bottom,12)
+                                    .background(.white.opacity(0.65), in: RoundedRectangle(cornerRadius:12))
+                            }
+                            Divider()
+                        }
+                    }
                 }
             }
         }.padding(40)
@@ -557,6 +713,16 @@ struct MainView:View {
             }
         }.foregroundStyle(ink).tint(jade).preferredColorScheme(.light).ignoresSafeArea()
          .sheet(item:$s.preview){PreviewPane(item:$0)}
+         .sheet(item: $startupConfirmation) { proposal in
+             StartupConfirmationView(proposal: proposal) { target in
+                 startupConfirmation = nil
+                 s.executeStartup(target, for: proposal.offerID)
+             }
+         }
+         .alert("未找到可直接修改的登录项", isPresented: $startupUnavailable) {
+             Button("打开系统登录项") { SMAppService.openSystemSettingsLoginItems() }
+             Button("取消", role: .cancel) {}
+         } message: { Text("请在系统设置中查看该应用的启动选项。") }
     }
 }
 @MainActor final class Delegate:NSObject,NSApplicationDelegate {
@@ -576,7 +742,23 @@ struct MainView:View {
                          event.attributeDescriptor(forKeyword:AEKeyword(kAEQuitReason)) else{return false}
         return [kAEQuitAll,kAEShutDown,kAERestart,kAEReallyLogOut,kAELogOut].contains(reason.typeCodeValue)
     }
+    static func shouldOpenMain(arguments: [String], event: NSAppleEventDescriptor?) -> Bool {
+        if arguments.contains("--settings") || arguments.contains("--settings-only") || arguments.contains("--monitor") {
+            return true
+        }
+        if arguments.contains("--background") || arguments.contains("--test-background") {
+            return false
+        }
+        guard let event, event.eventID == AEEventID(kAEOpenApplication) else { return true }
+        let loginMarker = AEKeyword(keyAELaunchedAsLogInItem)
+        let launchReason = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))
+        let isLoginLaunch = event.paramDescriptor(forKeyword: loginMarker) != nil ||
+            launchReason?.enumCodeValue == OSType(keyAELaunchedAsLogInItem) ||
+            launchReason?.typeCodeValue == OSType(keyAELaunchedAsLogInItem)
+        return !isLoginLaunch
+    }
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+        if s.executionInProgress && !Self.systemQuit(NSAppleEventManager.shared().currentAppleEvent) { return .terminateCancel }
         if quittingFromStatus || item == nil || Self.systemQuit(NSAppleEventManager.shared().currentAppleEvent) {
             return .terminateNow
         }
@@ -588,11 +770,15 @@ struct MainView:View {
         NSApp.setActivationPolicy(.accessory)
     }
     @objc func showPreferences(){
+        guard !s.executionInProgress else { return }
         s.execute=false
         s.page=3
         openMain()
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        RuntimeLog.write("application started build=\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown")")
+        let shouldShowMain = Self.shouldOpenMain(arguments: CommandLine.arguments,
+                                                  event: NSAppleEventManager.shared().currentAppleEvent)
         if let url=Bundle.main.url(forResource:"TiDoctor",withExtension:"icns"),
            let image=NSImage(contentsOf:url), image.isValid {
             NSApp.applicationIconImage=image
@@ -656,7 +842,8 @@ struct MainView:View {
             s.fresh();s.page=2
         }
         if CommandLine.arguments.contains("--preview") && CommandLine.arguments.contains("--cloud-preview") {s.model=Qwen.label}
-        let view=NSHostingView(rootView:MainView(s:s))
+        let initialHistory = historyPreview && CommandLine.arguments.contains("--expanded-history-preview") ? s.records.first?.id : nil
+        let view=NSHostingView(rootView:MainView(s:s, expandedHistoryID:initialHistory))
         win=NSWindow(contentRect:NSRect(x:0,y:0,width:CommandLine.arguments.contains("--small") ? 810:980,height:CommandLine.arguments.contains("--small") ? 610:680),styleMask:[.titled,.closable,.resizable,.miniaturizable,.fullSizeContentView],backing:.buffered,defer:false)
         win.title="钛医院";win.titleVisibility = .hidden;win.titlebarAppearsTransparent=true
         win.appearance=NSAppearance(named:.aqua)
@@ -769,7 +956,7 @@ struct MainView:View {
             }
             print("Verified",view.bounds);exit(0)
         }
-        let testing=CommandLine.arguments.contains("--test-background")
+        let testing=CommandLine.arguments.contains("--test-background") || CommandLine.arguments.contains("--test-foreground")
         if !testing {
             s.model=Qwen.label
             s.restore(.local)
@@ -786,25 +973,62 @@ struct MainView:View {
         renderMenu()
         DispatchQueue.main.asyncAfter(deadline:.now()+0.7){[weak self] in self?.update()}
         timer=Timer.scheduledTimer(timeInterval:3,target:self,selector:#selector(update),userInfo:nil,repeats:true)
-        openMain()
-        if testing {DispatchQueue.main.async {self.verifyBackground()}}
+        if shouldShowMain {openMain()}
+        if CommandLine.arguments.contains("--test-background") {DispatchQueue.main.async {self.verifyBackground()}}
+        if CommandLine.arguments.contains("--test-foreground") {DispatchQueue.main.async {self.verifyForeground()}}
     }
     @objc func update(){
         s.monitor.tick();s.reading=s.monitor.latest
-        if !CommandLine.arguments.contains("--test-background") {s.firstPulse()}
+        if !CommandLine.arguments.contains("--test-background") && !CommandLine.arguments.contains("--test-foreground") {s.firstPulse()}
         renderMenu()
     }
     private func renderMenu(){
         item.button?.title=" CPU "+pct(s.reading.cpu)
         let m=NSMenu()
-        for name in ["钛医院 · 本机监控","CPU    "+pct(s.reading.cpu),"内存    "+pct(s.reading.ram),"磁盘可用    "+capacity(s.reading.free)] {
-            m.addItem(withTitle:name,action:nil,keyEquivalent:"")
-        }
+        let summary=NSMenuItem()
+        summary.view=monitorMenuView()
+        m.addItem(summary)
         m.addItem(.separator())
         m.addItem(withTitle:"打开钛医院",action:#selector(openMain),keyEquivalent:"").target=self
         m.addItem(withTitle:"设置",action:#selector(showPreferences),keyEquivalent:"").target=self
         m.addItem(withTitle:"退出钛医院",action:#selector(quitFromStatus),keyEquivalent:"").target=self
         item.menu=m
+    }
+    private func monitorMenuView() -> NSView {
+        let panel=NSView(frame:NSRect(x:0,y:0,width:236,height:108))
+        let heading=NSTextField(labelWithString:"钛医院 · 本机监控 · \(AppVersion.display)")
+        heading.font = .systemFont(ofSize:13,weight:.semibold)
+        heading.textColor = .labelColor
+        heading.frame=NSRect(x:12,y:82,width:212,height:20)
+        panel.addSubview(heading)
+
+        let metrics=[
+            ("cpu","CPU",pct(s.reading.cpu)),
+            ("memorychip","内存",pct(s.reading.ram)),
+            ("internaldrive","磁盘可用",capacity(s.reading.free))
+        ]
+        for (index, metric) in metrics.enumerated() {
+            let (symbol,title,value)=metric
+            let y=CGFloat(56-index*25)
+            let icon=NSImageView(frame:NSRect(x:12,y:y,width:18,height:20))
+            icon.image=NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
+            icon.contentTintColor = .labelColor
+            panel.addSubview(icon)
+
+            let label=NSTextField(labelWithString:title)
+            label.font = .systemFont(ofSize:14)
+            label.textColor = .labelColor
+            label.frame=NSRect(x:38,y:y,width:94,height:20)
+            panel.addSubview(label)
+
+            let number=NSTextField(labelWithString:value)
+            number.font = .monospacedDigitSystemFont(ofSize:14,weight:.medium)
+            number.textColor = .labelColor
+            number.alignment = .right
+            number.frame=NSRect(x:134,y:y,width:90,height:20)
+            panel.addSubview(number)
+        }
+        return panel
     }
     @objc func openMain(){
         guard let win else {return}
@@ -826,6 +1050,60 @@ struct MainView:View {
             return
         }
         let args=CommandLine.arguments
+        if args.contains("--test-startup-execution") {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            let deadline = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { _ in exit(2) }
+            DispatchQueue.main.async {
+                Task { @MainActor in
+                    await verifyStartupExecution()
+                    deadline.invalidate()
+                    exit(0)
+                }
+            }
+            app.run()
+            exit(2)
+        }
+        if args.contains("--test-streaming") {
+            do { try verifyQwenStreaming(); return }
+            catch { print("Streaming checks failed", error); exit(1) }
+        }
+        if args.contains("--test-skills") {
+            do { try verifySkills(); return }
+            catch { print("Skill checks failed", error); exit(1) }
+        }
+        if args.contains("--test-consultation-flow") || args.contains("--test-startup-skill") {
+            let state=StateModel()
+            state.model=Qwen.label
+            let realStartup = args.contains("--test-startup-skill")
+            if realStartup {
+                state.startCloud("开机启动了什么？", route: .startup)
+            } else {
+                state.startCloud("开机启动了什么？", route: .startup, testModel: FlowTestModel())
+            }
+            Task { @MainActor in
+                for _ in 0..<60 {
+                    try? await Task.sleep(nanoseconds:1_000_000_000)
+                    if state.scanning == nil {
+                        guard let result = state.thread.last,
+                              result.evidence?.contains("登录项与后台服务") == true,
+                              result.diagnosis?.contains("登录项与后台服务") == true,
+                              result.localDetails != nil else {
+                            print("Startup skill flow missing evidence or returned failure")
+                            exit(1)
+                        }
+                        print("Consultation flow finished: \(result.result)")
+                        print("Local evidence: \(result.evidence ?? "")")
+                        print("Local detail characters: \(result.localDetails?.count ?? 0)")
+                        exit(0)
+                    }
+                }
+                print("Consultation flow timed out")
+                exit(1)
+            }
+            RunLoop.main.run(until:Date().addingTimeInterval(65))
+            exit(2)
+        }
         if args.contains("--test-startup") || args.contains("--test-qwen") || args.contains("--test-live-scan") || args.contains("--test-health") {
             Task.detached {
                 if args.contains("--test-health") {
@@ -845,7 +1123,7 @@ struct MainView:View {
         if CommandLine.arguments.contains("--disk-report") {print(DiskReport.scan().summary);return}
         let app=NSApplication.shared
         let delegate=Delegate()
-        app.delegate=delegate;app.setActivationPolicy(.regular)
+        app.delegate=delegate;app.setActivationPolicy(.accessory)
         withExtendedLifetime(delegate){app.run()}
     }
 }

@@ -1,0 +1,7 @@
+{
+  "name": "登录项与后台服务",
+  "description": "检查本机开机启动、登录时打开的应用、LaunchAgents、LaunchDaemons 和当前用户已加载的服务。名称仅展示在本地。",
+  "tools": [
+    "startup_items"
+  ]
+}

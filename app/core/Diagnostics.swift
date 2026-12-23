@@ -57,10 +57,25 @@ struct ModelResponse {
     var output=0
 }
 
+enum ConsultationProgress: Equatable {
+    case checking(Diagnostic)
+    case composing
+    case answer(String)
+}
+
 protocol ConsultationModel {
     var modelID:String {get}
     var displayName:String {get}
     func respond(to messages:[ChatMessage],tools:[Diagnostic:String]) async throws -> ModelResponse
+    func respond(to messages:[ChatMessage],tools:[Diagnostic:String], onText: @escaping @Sendable (String) async -> Void) async throws -> ModelResponse
+}
+
+extension ConsultationModel {
+    func respond(to messages:[ChatMessage],tools:[Diagnostic:String], onText: @escaping @Sendable (String) async -> Void) async throws -> ModelResponse {
+        let response = try await respond(to: messages, tools: tools)
+        if response.calls.isEmpty, !response.text.isEmpty { await onText(response.text) }
+        return response
+    }
 }
 
 struct ConsultationAnswer {
@@ -71,5 +86,6 @@ struct ConsultationAnswer {
     let tools:[Diagnostic]
     var localDetails:String?
     var evidence:String?
+    var diagnosis:String?
     var tool:String? {tools.isEmpty ? nil:tools.map(\.rawValue).joined(separator:",")}
 }

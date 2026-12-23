@@ -97,7 +97,7 @@ final class HistoryStore {
         let id=session.id.uuidString
         try sql("INSERT OR REPLACE INTO sessions VALUES(?,?,?)",[id,String(session.date.timeIntervalSince1970),try Self.json(session.turns)])
         try sql("DELETE FROM search WHERE id=?",[id])
-        let text=([session.title]+session.turns.flatMap{[$0.title,$0.result]}).joined(separator:"\n")
+        let text=([session.title]+session.turns.flatMap{[$0.title,$0.result,$0.diagnosis ?? ""]}).joined(separator:"\n")
         try sql("INSERT INTO search VALUES(?,?)",[id,text])
     }
     func load()throws -> [Consultation] {

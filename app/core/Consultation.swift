@@ -15,7 +15,16 @@ struct Record: Identifiable, Codable {
     var provider:String?
     var localDetails:String?
     var evidence:String?
-    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence}
+    var diagnosis:String?
+    var startupExecutionOffered: Bool?
+    var suggestsLoginSettings: Bool {
+        let answer = (result + "\n" + (diagnosis ?? "")).lowercased()
+        let hasSettings = answer.contains("系统设置") || answer.contains("system settings")
+        let hasLoginItems = ["登录项", "登陆项", "login items"].contains(where: answer.contains)
+        let hasAction = ["查看", "打开", "前往", "进入", "找到", "点击", "关闭", "取消", "禁用", "移除", "open", "go to", "disable"].contains(where: answer.contains)
+        return hasSettings && hasLoginItems && hasAction
+    }
+    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence,diagnosis,startupExecutionOffered}
 }
 
 struct Consultation:Identifiable {

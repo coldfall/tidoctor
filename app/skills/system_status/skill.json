@@ -1,0 +1,7 @@
+{
+  "name": "实时系统指标",
+  "description": "读取本机当前 CPU、内存占用和系统盘剩余空间。一键把脉使用此工具。",
+  "tools": [
+    "system_status"
+  ]
+}

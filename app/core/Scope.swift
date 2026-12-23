@@ -6,6 +6,19 @@ enum ComputerScope {
     case scan, disk, performance, startup, support, evidence, denied
     static let message="老夫才疏学浅，能力有限，只帮您管理电脑、排查故障。您提出的需求老夫无法满足啊。"
 
+    static func requestsStartupExecution(_ input: String, previous: [Record]) -> Bool {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stopWords = ["关掉", "关闭", "禁用", "取消", "移除", "不让", "禁止", "关了", "不再"]
+        let startupWords = ["开机", "自启", "登录项", "启动项", "登录启动"]
+        let assistance = ["帮我", "替我", "帮忙", "给我", "请你"].contains(where: text.contains)
+        let direct = stopWords.contains(where: text.hasPrefix)
+        let startupContext = startupWords.contains(where: text.contains) || previous.suffix(4).contains { record in
+            record.tool == .boot || startupWords.contains(where: record.title.contains) || startupWords.contains(where: record.result.contains)
+        }
+        return startupContext && stopWords.contains(where: text.contains) && (assistance || direct) &&
+            !["不要帮我", "别帮我", "不用帮我", "不要关闭", "别关闭"].contains(where: text.contains)
+    }
+
     static func route(_ input:String, attached:Bool, previous:Tool?,cloud:Bool=false) -> Self {
         let q=input.precomposedStringWithCompatibilityMapping.lowercased()
             .components(separatedBy:CharacterSet.alphanumerics.inverted).joined()

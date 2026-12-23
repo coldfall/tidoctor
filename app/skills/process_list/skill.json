@@ -1,0 +1,7 @@
+{
+  "name": "进程资源排行",
+  "description": "查看当前 CPU 和常驻内存最高的进程。卡顿、CPU 或内存占用高、具体哪个程序耗资源时使用。",
+  "tools": [
+    "process_list"
+  ]
+}

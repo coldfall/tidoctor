@@ -152,7 +152,36 @@ import AppKit
 import CoreServices
 
 extension Delegate {
+    func verifyForeground() {
+        precondition(win.isVisible && NSApp.activationPolicy() == .regular && item.isVisible)
+        precondition(Self.shouldOpenMain(arguments: [], event: nil))
+        let loginEvent = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEOpenApplication),
+                                                targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        precondition(Self.shouldOpenMain(arguments: [], event: loginEvent))
+        loginEvent.setParam(NSAppleEventDescriptor(enumCode: OSType(keyAELaunchedAsLogInItem)), forKeyword: AEKeyword(keyAEPropData))
+        precondition(!Self.shouldOpenMain(arguments: [], event: loginEvent))
+        let markedEvent = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEOpenApplication),
+                                                 targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        markedEvent.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: AEKeyword(keyAELaunchedAsLogInItem))
+        precondition(!Self.shouldOpenMain(arguments: [], event: markedEvent))
+        precondition(!Self.shouldOpenMain(arguments: ["--background"], event: nil))
+        precondition(Self.shouldOpenMain(arguments: ["--settings"], event: loginEvent))
+        background()
+        precondition(!win.isVisible && NSApp.activationPolicy() == .accessory)
+        precondition(applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        precondition(win.isVisible && NSApp.activationPolicy() == .regular)
+        print("Verified foreground startup, login event classification and reopening")
+        fflush(stdout)
+        quitFromStatus()
+    }
+
     func verifyBackground() {
+        precondition(!win.isVisible && NSApp.activationPolicy() == .accessory && item.isVisible)
+        let menuHeading = item.menu?.items.first?.view?.subviews.first as? NSTextField
+        precondition(menuHeading?.stringValue == "钛医院 · 本机监控 · \(AppVersion.display)")
+        if let menuHeading { precondition(menuHeading.intrinsicContentSize.width <= menuHeading.frame.width) }
+        openMain()
+        precondition(win.isVisible && NSApp.activationPolicy() == .regular)
         let event=NSAppleEventDescriptor(eventClass:AEEventClass(kCoreEventClass),eventID:AEEventID(kAEQuitApplication),
                                          targetDescriptor:nil,returnID:AEReturnID(kAutoGenerateReturnID),transactionID:AETransactionID(kAnyTransactionID))
         precondition(!Self.systemQuit(event))
@@ -212,4 +241,124 @@ func verifyHealth() async throws {
         print(tool.rawValue, ":",result.summary.split(separator:"\n").first ?? "")
     }
     print("Verified six read-only tool entry points")
+}
+
+struct FlowTestModel:ConsultationModel {
+    let modelID="test"
+    let displayName="test"
+    func respond(to messages:[ChatMessage],tools:[Diagnostic:String]) async throws -> ModelResponse {
+        if !tools.isEmpty {
+            precondition(tools[.startup]?.contains("## 何时调用") == true)
+            return ModelResponse(text:"", calls:[ToolCall(id:"startup", name:Diagnostic.startup.rawValue, arguments:"{}")])
+        }
+        guard case .result("startup", _) = messages.last else { preconditionFailure("Missing startup skill result") }
+        return ModelResponse(text:"测试完成。\n【详细诊断】\n模拟结果。")
+    }
+}
+
+func verifySkills() throws {
+    let capabilities = SkillLibrary.officialCapabilities()
+    precondition(Set(capabilities.keys) == Set(Diagnostic.allCases))
+    precondition(capabilities[.startup]?.contains("## 何时调用") == true)
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let plan = SkillPlan(name: "性能检查", description: "查看系统性能", tools: [.system, .processes])
+    try SkillLibrary.save(plan, directory: directory)
+    let saved = SkillLibrary.load(directory, official: false)
+    precondition(saved.count == 1 && saved[0].plan == plan && !saved[0].official)
+    let invalid = SkillPlan(name: "重复工具", description: "测试", tools: [.system, .system])
+    do {
+        try SkillLibrary.save(invalid, directory: directory)
+        preconditionFailure("Invalid skill accepted")
+    } catch {}
+    precondition(SkillLibrary.load(directory, official: false).count == 1)
+    let arbitrary = Data(#"{"name":"脚本","description":"运行","tools":["shell"]}"#.utf8)
+    precondition((try? JSONDecoder().decode(SkillPlan.self, from: arbitrary)) == nil)
+    print("Skills OK: ten official tools, local save and load, invalid and arbitrary tools rejected")
+}
+
+@MainActor func verifyStartupExecution() async {
+    print("Testing startup execution proposal"); fflush(stdout)
+    let state = StateModel()
+    print("State ready"); fflush(stdout)
+    let target = StartupTarget(id: 17, name: "ApifoxAppAgent")
+    let other = StartupTarget(id: 19, name: "AnotherApp")
+    state.executeStartup(target, for: UUID()) { _ in
+        preconditionFailure("Execution without a proposal")
+    }
+    precondition(!state.execute && !state.executionInProgress)
+    print("Unauthorized operation rejected"); fflush(stdout)
+    state.tool = .boot
+    state.record("开机启动了什么？", "发现登录项。")
+    state.record("ApifoxAppAgent 是什么？", "用于应用联动。")
+    print("Prior conversation ready"); fflush(stdout)
+    state.check("不太用，可以帮我关掉吗")
+    print("Proposal generated"); fflush(stdout)
+    guard let offer = state.thread.last, offer.startupExecutionOffered == true else {
+        print("Missing startup execution proposal"); exit(1)
+    }
+    print("Offer confirmed locally"); fflush(stdout)
+    precondition(!state.execute && !state.executionInProgress && state.scanning == nil)
+    var questions = [String]()
+    for record in state.thread { questions.append(record.title) }
+    print("Questions ready"); fflush(stdout)
+    let suggested = StartupExecution.suggestedTarget([target, other], questions: questions)
+    print("Suggested item ready"); fflush(stdout)
+    precondition(suggested?.id == target.id && suggested?.name == target.name)
+    let ambiguous = StartupExecution.suggestedTarget([target, other], questions: ["帮我关闭启动项"])
+    precondition(ambiguous == nil)
+    print("Target selection verified"); fflush(stdout)
+    state.executeStartup(target, for: offer.id) { approved in
+        precondition(approved == target)
+        return StartupExecutionResult(message: "已关闭「ApifoxAppAgent」的登录启动，并复查确认。")
+    }
+    precondition(state.execute && state.executionInProgress && state.scanning != nil)
+    print("Testing confirmed execution and automatic mode restoration"); fflush(stdout)
+    for _ in 0..<100 {
+        if !state.executionInProgress { break }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    precondition(!state.execute && !state.executionInProgress && state.scanning == nil)
+    precondition(state.thread.last?.result.contains("已恢复安全模式") == true)
+    state.check("帮我关闭开机启动项")
+    guard let failedOffer = state.thread.last, failedOffer.startupExecutionOffered == true else { preconditionFailure() }
+    state.executeStartup(other, for: failedOffer.id) { _ in
+        StartupExecutionResult(message: "未能关闭登录启动。")
+    }
+    for _ in 0..<100 {
+        if !state.executionInProgress { break }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    precondition(!state.execute && !state.executionInProgress && state.scanning == nil)
+    precondition(state.thread.last?.result.contains("未能关闭") == true)
+    print("Testing actual read-only login-item list"); fflush(stdout)
+    let actual = StartupExecution.targets()
+    print("Verified confirmation gate, target selection, success, failure, automatic safe mode, and read-only login list (\(actual?.count ?? 0) items)")
+}
+
+func verifyQwenStreaming() throws {
+    var text = QwenStream()
+    let first = try text.consume(#"data: {"choices":[{"index":0,"delta":{"content":"您好"},"finish_reason":null}]}"#)
+    precondition(first && text.text == "您好")
+    let second = try text.consume(#"data: {"choices":[{"index":0,"delta":{"content":"，已完成检查。"},"finish_reason":null}]}"#)
+    precondition(second && text.text == "您好，已完成检查。")
+    _ = try text.consume(#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#)
+    _ = try text.consume(#"data: {"choices":[],"usage":{"prompt_tokens":18,"completion_tokens":7}}"#)
+    _ = try text.consume("data: [DONE]")
+    let answer = try text.response()
+    precondition(answer.text == "您好，已完成检查。" && answer.input == 18 && answer.output == 7)
+
+    var tools = QwenStream()
+    _ = try tools.consume(#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"startup_items","arguments":"{"}}]},"finish_reason":null}]}"#)
+    _ = try tools.consume(#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}},{"index":1,"id":"call_b","type":"function","function":{"name":"system_status","arguments":"{}"}}]},"finish_reason":null}]}"#)
+    _ = try tools.consume(#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#)
+    precondition((try? tools.response()) == nil)
+    _ = try tools.consume("data: [DONE]")
+    let toolAnswer = try tools.response()
+    let validated = try ConsultationEngine.validate(toolAnswer.calls, allowed: [.startup, .system])
+    precondition(validated.count == 2 && validated[0].1 == .startup && validated[1].1 == .system)
+    precondition(ConsultationEngine.streamingBrief("已检查\n【详细诊") == "已检查")
+    precondition(ConsultationEngine.streamingBrief("已检查\n【详细诊断】后台数据") == "已检查")
+    precondition(ConsultationEngine.streamingBrief("已检查当时只读") == "已检查")
+    print("Verified streamed text, fragmented tool calls, usage, incomplete stream rejection, and live-detail separation")
 }

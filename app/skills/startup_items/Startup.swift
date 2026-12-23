@@ -7,9 +7,7 @@ struct StartupReport {
 
     // The legacy session list covers only the login items it exposes.
     private static func loginItems() -> [String]? {
-        guard let ref=LSSharedFileListCreate(nil,kLSSharedFileListSessionLoginItems.takeUnretainedValue(),nil)?.takeRetainedValue(),
-              let items=LSSharedFileListCopySnapshot(ref,nil)?.takeRetainedValue() as? [LSSharedFileListItem] else{return nil}
-        return items.map { LSSharedFileListItemCopyDisplayName($0).takeRetainedValue() as String }
+        StartupExecution.targets()?.map { $0.name }
     }
 
     static func read()->StartupReport {
