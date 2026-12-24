@@ -1,7 +1,9 @@
 {
   "name": "磁盘目录统计",
-  "description": "需要定位存储占用或评估清理时，扫描四类目录并统计磁盘容量。",
+  "description": "递归只读统计个人目录和应用程序的大目录及磁盘容量，可能需要数分钟。",
+  "mode": "安全模式",
   "tools": [
-    "disk_summary"
+    "disk_summary",
+    "directory_inspect"
   ]
 }

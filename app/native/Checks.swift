@@ -391,11 +391,11 @@ func verifySkills() throws {
                  unknown.integrity == .partial && unknown.gatekeeper == .unknown)
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let plan = SkillPlan(name: "性能检查", description: "查看系统性能", tools: [.system, .processes])
+    let plan = SkillPlan(name: "性能检查", description: "查看系统性能", mode: .safe, tools: [.system, .processes], actions: nil)
     try SkillLibrary.save(plan, directory: directory)
     let saved = SkillLibrary.load(directory, official: false)
     precondition(saved.count == 1 && saved[0].plan == plan && !saved[0].official)
-    let invalid = SkillPlan(name: "重复工具", description: "测试", tools: [.system, .system])
+    let invalid = SkillPlan(name: "重复工具", description: "测试", mode: .safe, tools: [.system, .system], actions: nil)
     do {
         try SkillLibrary.save(invalid, directory: directory)
         preconditionFailure("Invalid skill accepted")

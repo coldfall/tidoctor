@@ -19,6 +19,7 @@ struct Release:Decodable {
 }
 
 struct Preferences:View {
+    @AppStorage(AppLanguage.preferenceKey) private var languageCode=AppLanguage.system.rawValue
     @ObservedObject var s:StateModel
     @State private var status=SMAppService.mainApp.status
     @State private var problem=""
@@ -69,6 +70,17 @@ struct Preferences:View {
             }.padding(24)
             Divider()
                 VStack(alignment:.leading,spacing:18){
+                    HStack {
+                        Label("界面语言",systemImage:"globe").font(.headline)
+                        Spacer()
+                        Picker("语言",selection:$languageCode) {
+                            Text("跟随系统").tag(AppLanguage.system.rawValue)
+                            Text(verbatim:"简体中文").tag(AppLanguage.chinese.rawValue)
+                            Text(verbatim:"English").tag(AppLanguage.english.rawValue)
+                        }.labelsHidden().fixedSize()
+                    }
+                    Text("问诊语言优先跟随您的提问。").font(.caption).foregroundStyle(.secondary)
+                    Divider()
                     HStack{
                         Label("登录时自动启动",systemImage:"power").font(.headline)
                         Spacer()
@@ -91,7 +103,7 @@ struct Preferences:View {
                     }
                     Divider()
                     Label("关于我们",systemImage:"info.circle").font(.headline)
-                    Text("钛医院是一款中文电脑管家，帮助您了解电脑状态，通过问答排查使用中遇到的问题。").lineSpacing(4)
+                    Text("钛医院是一款电脑管家，帮助您了解电脑状态，通过问答排查使用中遇到的问题。").lineSpacing(4)
                     Text("本机监控数据保存在这台 Mac 上。文字问诊在本机保存，可在问诊记录中清空。默认使用 Qwen4-Max，将本次问题、同次问诊最近 4 轮中的云端对话及按需统计发送至百炼北京。启动项详细名单仅保存在本机。按需发送进程名称与占用、崩溃报告应用名和类型等摘要，可手动选择本地诊断。附件只供预览，不执行清理。").foregroundStyle(.secondary).lineSpacing(4)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(24)
           }.frame(maxWidth:720).background(.white,in:RoundedRectangle(cornerRadius:16))

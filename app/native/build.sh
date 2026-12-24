@@ -11,10 +11,12 @@ cat > "$base/Contents/Info.plist" <<'XML'
 <key>CFBundleName</key><string>钛医院</string>
 <key>CFBundleDisplayName</key><string>钛医院</string>
 <key>CFBundleIdentifier</key><string>local.taiyiyuan.prototype</string>
+<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+<key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
 <key>CFBundleExecutable</key><string>Tai</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>45</string>
-<key>CFBundleShortVersionString</key><string>0.6.027</string>
+<key>CFBundleVersion</key><string>74</string>
+<key>CFBundleShortVersionString</key><string>0.6.056</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleIconFile</key><string>TiDoctor.icns</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -23,9 +25,10 @@ XML
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 . ../swift-env.sh
-swiftc ${overlay[@]+"${overlay[@]}"} -module-cache-path /private/tmp/tai-swift-cache -parse-as-library Tai.swift RuntimeLog.swift Skills.swift StartupConfirmation.swift Media.swift Monitor.swift Settings.swift ../core/*.swift MacDiagnostics.swift MacHealth.swift MacPulse.swift Disk.swift History.swift Checks.swift ../skills/startup_items/*.swift ../skills/security_status/*.swift Qwen.swift QwenStream.swift -o "$base/Contents/MacOS/Tai"
+swiftc ${overlay[@]+"${overlay[@]}"} -module-cache-path /private/tmp/tai-swift-cache -parse-as-library Tai.swift Localization.swift ReadableAnswer.swift RuntimeLog.swift Skills.swift StartupConfirmation.swift Media.swift Monitor.swift Settings.swift ../core/*.swift MacDiagnostics.swift MacHealth.swift MacPulse.swift Disk.swift History.swift Checks.swift ../skills/startup_items/*.swift ../skills/security_status/*.swift ../skills/app_uninstall/*.swift Qwen.swift QwenStream.swift -o "$base/Contents/MacOS/Tai"
 mkdir -p "$base/Contents/Resources/skills"
 cp -R ../skills/. "$base/Contents/Resources/skills/"
+cp -R ../localization/*.lproj "$base/Contents/Resources/"
 cp ../designs/{logo,taiyi,gourd}.png "$base/Contents/Resources/"
 icons="$work/Tai.iconset"
 swift ${overlay[@]+"${overlay[@]}"} -module-cache-path /private/tmp/tai-swift-cache Icon.swift "$icons" "$base/Contents/Resources"
@@ -48,7 +51,7 @@ for candidate in ../TiDoctor-v[0-9]*; do
         versions+=("$candidate/钛医院.app")
     fi
 done
-if [[ ${#versions[@]} -gt 3 ]]; then
+if [[ "${TIDOCTOR_KEEP_VERSIONS:-0}" != 1 && ${#versions[@]} -gt 3 ]]; then
     ordered=()
     while IFS= read -r item; do ordered+=("$item"); done < <(
         printf '%s\n' "${versions[@]}" | awk -F'TiDoctor-v' '{split($2,a,"."); printf "%d %d %d %s\n",a[1]+0,a[2]+0,a[3]+0,$0}' | sort -n -k1,1 -k2,2 -k3,3 | cut -d' ' -f4-

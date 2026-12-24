@@ -1,0 +1,6 @@
+{
+  "name": "已安装应用与时间线索",
+  "description": "只读查询 /Applications 与 ~/Applications 下的应用名称、Bundle ID、版本、路径及 Spotlight 加入日期线索。",
+  "mode": "安全模式",
+  "tools": ["app_inventory"]
+}

@@ -4,9 +4,9 @@ import Foundation
 enum Diagnostic:String,CaseIterable,Codable {
     case system="system_status", disk="disk_summary", history="daily_metrics", startup="startup_items"
 
-    case processes="process_list", memory="memory_pressure", io="disk_io"
+    case processes="process_list", memory="memory_pressure", io="disk_io", apps="app_inventory"
     case network="network_status", battery="battery_status", crashes="crash_logs"
-    case security="security_status"
+    case security="security_status", directory="directory_inspect"
 
     var title:String {
         switch self {
@@ -21,6 +21,8 @@ enum Diagnostic:String,CaseIterable,Codable {
         case .battery:return "电池状态"
         case .crashes:return "近期崩溃记录"
         case .security:return "系统安全状态"
+        case .apps:return "已安装应用与时间线索"
+        case .directory:return "指定目录只读检查"
         }
     }
 }
@@ -30,11 +32,43 @@ struct DiagnosticResult {
     var localDetails:String?
 }
 
+// Image identification needs metadata at most. A screenshot cannot authorize
+// recursive filesystem inspection on its own.
+enum DiagnosticToolPolicy {
+    static func allowed(question:String, hasImages:Bool, available:Set<Diagnostic>) -> Set<Diagnostic> {
+        guard hasImages else {return available}
+        let q=question.precomposedStringWithCompatibilityMapping.lowercased()
+        let identity=["是什么","是啥","什么东西","什么程序","什么应用","能删除","可以删除","能删","可以删","能卸载","可以卸载","删除吗","卸载吗"]
+        let storage=["占用空间","空间占用","占多少空间","占了多少","目录大小","目录有多大","文件夹多大","文件夹有多大","磁盘空间","清理空间","残留数据","占了多大"]
+        if identity.contains(where:q.contains) && !storage.contains(where:q.contains) {
+            return available.intersection([.apps])
+        }
+        return storage.contains(where:q.contains) ? available : available.subtracting([.disk,.directory])
+    }
+}
+
 protocol DiagnosticSource {
     var platform:String {get}
     var guidance:String {get}
     var capabilities:[Diagnostic:String] {get}
     func read(_ tool:Diagnostic) async throws -> DiagnosticResult
+    func readDirectory(_ path:String) async throws -> DiagnosticResult
+    func resolveDirectory(in question:String) -> String?
+    func readDirectory(_ path:String, progress:@escaping @Sendable (ConsultationProgress) -> Void) async throws -> DiagnosticResult
+    func read(_ tool:Diagnostic, progress:@escaping @Sendable (ConsultationProgress) -> Void) async throws -> DiagnosticResult
+}
+
+extension DiagnosticSource {
+    func resolveDirectory(in question:String) -> String? { nil }
+    func readDirectory(_ path:String, progress:@escaping @Sendable (ConsultationProgress) -> Void) async throws -> DiagnosticResult {
+        try await readDirectory(path)
+    }
+    func read(_ tool:Diagnostic, progress:@escaping @Sendable (ConsultationProgress) -> Void) async throws -> DiagnosticResult {
+        try await read(tool)
+    }
+    func readDirectory(_ path:String) async throws -> DiagnosticResult {
+        DiagnosticResult(summary:"当前平台不支持指定目录检查。")
+    }
 }
 
 // No arbitrary path or shell command can be represented by a validated tool.
@@ -47,6 +81,7 @@ struct ToolCall:Codable {
 enum ChatMessage {
     case system(String)
     case user(String)
+    case userImages(String,[Data])
     case assistant(String)
     case requests([ToolCall])
     case result(id:String,summary:String)
@@ -61,6 +96,7 @@ struct ModelResponse {
 
 enum ConsultationProgress: Equatable {
     case checking(Diagnostic)
+    case diskProgress(files:Int, bytes:Int64, seconds:Int)
     case composing
     case answer(String)
 }

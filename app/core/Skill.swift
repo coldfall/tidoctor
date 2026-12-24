@@ -27,16 +27,29 @@ enum SkillPrompts {
     }
 }
 
-// Executable plans consist only of registered read-only diagnostic identifiers.
-// Markdown is documentation; it is never evaluated as instructions or code.
+enum SkillMode: String, Codable {
+    case safe = "安全模式"
+    case execution = "执行模式"
+}
+
+enum SkillAction: String, Codable {
+    case uninstallApplication = "uninstall_application"
+}
+
+// Plans declare their required mode. Markdown is documentation; it is never
+// evaluated as instructions or code. Execution plans need a client-side grant.
 struct SkillPlan: Codable, Equatable {
     let name: String
     let description: String
+    let mode: SkillMode
     let tools: [Diagnostic]
+    let actions: [SkillAction]?
 
     var isValid: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.count <= 60 &&
+        let actions = actions ?? []
+        return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.count <= 60 &&
         !name.contains(where: \.isNewline) && !description.isEmpty && description.count <= 800 &&
-        !tools.isEmpty && Set(tools).count == tools.count
+        Set(tools).count == tools.count && Set(actions).count == actions.count &&
+        (!tools.isEmpty || !actions.isEmpty) && (actions.isEmpty || mode == .execution)
     }
 }

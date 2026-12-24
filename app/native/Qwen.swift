@@ -57,6 +57,10 @@ final class Qwen:ConsultationModel {
     static func encode(_ message:ChatMessage)->JSON {
         switch message {
         case .user(let text):return ["role":"user","content":text]
+        case .userImages(let text,let images):
+            var content:[JSON]=[["type":"text","text":text]]
+            content += images.map { ["type":"image_url","image_url":["url":"data:image/jpeg;base64,"+$0.base64EncodedString()]] as JSON }
+            return ["role":"user","content":content]
         case .system(let text):return ["role":"system","content":text]
         case .assistant(let text):return ["role":"assistant","content":text]
         case .result(let id,let summary):return ["role":"tool","tool_call_id":id,"content":summary]
@@ -93,7 +97,9 @@ final class Qwen:ConsultationModel {
             var definitions=[JSON]()
             for kind in Diagnostic.allCases {
                 guard let description=tools[kind] else{continue}
-                let parameters:JSON=["type":"object","properties":JSON(),"additionalProperties":false]
+                let parameters:JSON = kind == .directory
+                    ? ["type":"object","properties":["path":["type":"string","description":"已发现的本机个人目录或应用目录的绝对路径"]],"required":["path"],"additionalProperties":false]
+                    : ["type":"object","properties":JSON(),"additionalProperties":false]
                 let function:JSON=["name":kind.rawValue,"description":description,"parameters":parameters]
                 definitions.append(["type":"function","function":function])
             }

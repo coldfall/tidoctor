@@ -1,6 +1,7 @@
 {
   "name": "网络连接状态",
   "description": "核对系统当前活动网络接口和连通性状态，不进行外部探测。",
+  "mode": "安全模式",
   "tools": [
     "network_status"
   ]
