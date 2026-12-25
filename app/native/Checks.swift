@@ -375,7 +375,23 @@ struct FlowTestModel:ConsultationModel {
     }
 }
 
+func verifyUninstallIntent() {
+    let previous=[Record(tool:.monitor,title:"我刚安装了一个应用，帮我找到它",result:"最可能是 Noah for Tinkerers")]
+    for query in ["对，帮我把 Noah 卸载掉", "帮我卸载 QoderCN", "卸载刚才那个", "Please uninstall ExampleApp"] {
+        precondition(IntentPlan.resolve(query, previous:previous) == .uninstallRequest, query)
+    }
+    for query in ["Noah 可以卸载吗", "帮我看看卸载 Noah 有什么风险", "先不要卸载 Noah"] {
+        precondition(IntentPlan.resolve(query, previous:previous) == .uninstallRiskQuestion, query)
+    }
+    let names=["Noah for Tinkerers","QoderCN","ExampleApp"]
+    precondition(AppUninstallSkill.matchingNames("帮我把 Noah 卸载掉",previous:previous,names:names) == ["Noah for Tinkerers"])
+    precondition(AppUninstallSkill.matchingNames("帮我卸载 QoderCN",previous:previous,names:names) == ["QoderCN"])
+    precondition(AppUninstallSkill.matchingNames("卸载刚才那个",previous:previous,names:names) == ["Noah for Tinkerers"])
+    precondition(AppUninstallSkill.matchingNames("帮我卸载未知应用",previous:previous,names:names).isEmpty)
+}
+
 func verifySkills() throws {
+    verifyUninstallIntent()
     let capabilities = SkillLibrary.officialCapabilities()
     precondition(Set(capabilities.keys) == Set(Diagnostic.allCases))
     precondition(capabilities[.startup]?.contains("## 何时调用") == true)

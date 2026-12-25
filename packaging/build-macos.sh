@@ -14,4 +14,4 @@ trap 'rm -rf "$stage"' EXIT
 export TIDOCTOR_ICON_SOURCE="$root/app/designs/TiDoctor.icns" TARGET="$stage/钛医院.app" TIDOCTOR_EDITION="$edition" TIDOCTOR_ARCH="${TIDOCTOR_ARCH:-x86_64}" TIDOCTOR_KEEP_VERSIONS=1
 bash "$root/app/native/build.sh"
 ln -s /Applications "$stage/Applications"
-hdiutil create -volname "钛医院 $edition" -srcfolder "$stage" -ov -format UDZO "$out/TiDoctor-0.6.076-macOS-$edition.dmg"
+hdiutil create -volname "钛医院 $edition" -srcfolder "$stage" -ov -format UDZO "$out/TiDoctor-0.6.077-macOS-$edition.dmg"

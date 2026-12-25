@@ -15,8 +15,8 @@ cat > "$base/Contents/Info.plist" <<'XML'
 <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
 <key>CFBundleExecutable</key><string>Tai</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>94</string>
-<key>CFBundleShortVersionString</key><string>0.6.076</string>
+<key>CFBundleVersion</key><string>95</string>
+<key>CFBundleShortVersionString</key><string>0.6.077</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleIconFile</key><string>TiDoctor.icns</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>

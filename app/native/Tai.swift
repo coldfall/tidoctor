@@ -306,7 +306,7 @@ extension Tool {
             return
         }
         let intent = IntentPlan.resolve(q, previous: thread)
-        if draft.isEmpty, intent == .uninstallRequest, AppUninstallSkill.isRequest(q, previous: thread) {
+        if draft.isEmpty, intent == .uninstallRequest {
             guard scanning == nil else { notice="已有检查进行中，请稍后再试。"; return }
             question=""; notice=""; tool = .monitor
             guard SkillLibrary.hasOfficialAction(.uninstallApplication) else {
@@ -315,7 +315,7 @@ extension Tool {
             }
             let targets=AppUninstallSkill.inspect(q, previous: thread)
             guard !targets.isEmpty else {
-                record(q,"未在「应用程序」或个人「Applications」中找到名称匹配的第三方应用。没有修改文件；请核对应用名称和安装位置。")
+                record(q,"未能确定要卸载的应用。没有修改文件；请告诉我应用名称，或确认要卸载上一轮提到的哪个应用。")
                 return
             }
             record(q,"本机只读识别到 \(targets.count) 个名称匹配的应用。请核对安装路径、Bundle ID，并分别选择要移入废纸篓的数据项；目前没有更改任何文件。")

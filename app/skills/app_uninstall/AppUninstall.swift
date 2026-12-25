@@ -37,26 +37,52 @@ enum AppUninstallSkill {
     private static let fm = FileManager.default
 
     static func isRequest(_ text: String, previous: [Record] = []) -> Bool {
-        let action = ["卸载", "移除", "删除", "删掉", "清除"].contains(where: text.contains)
-        let normalized = normalize(text)
-        let appContext = ["应用", "软件", "程序", "临时数据", "相关数据", "残留", "缓存", "qoder", "qodercn"].contains {
-            normalized.contains(normalize($0))
+        IntentPlan.resolve(text, previous: previous) == .uninstallRequest
+    }
+
+    // Prefer the current request. Only fall back to the most recent turn
+    // containing an installed app name when the request uses a reference.
+    static func matchingNames(_ query: String, previous: [Record], names: [String]) -> [String] {
+        func matches(_ value: String) -> [String] {
+            let key=normalize(value)
+            let candidates=names.filter { name in
+                let n=normalize(name)
+                if !n.isEmpty && key.contains(n) { return true }
+                // A display name may be “Noah for Tinkerers” while the user
+                // refers to it as “Noah”. Match the first word as a token.
+                let first=name.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+                guard first.count >= 4, first.count < name.count else { return false }
+                let escaped=NSRegularExpression.escapedPattern(for:first)
+                return value.range(of:"(?i)(?<![a-z0-9])" + escaped + "(?![a-z0-9])", options:.regularExpression) != nil
+            }
+            return candidates.filter { name in
+                let n=normalize(name)
+                return !candidates.contains { other in
+                    let o=normalize(other)
+                    return o.count > n.count && o.contains(n)
+                }
+            }
         }
-        let recentContext = previous.suffix(6).flatMap { [$0.title, $0.result, $0.diagnosis ?? ""] }.joined(separator: " ")
-        let inheritedAppContext = ["应用", "软件", "程序", "浏览器", "app", "豆包", "qoder", "qodercn"].contains {
-            normalize(recentContext).contains(normalize($0))
+        let current=matches(query)
+        if !current.isEmpty { return current }
+        let reference=normalize(query)
+        let refersBack=["它","那个","刚才","刚刚","上一个","这个","上一轮"].contains { reference.contains(normalize($0)) } ||
+            query.range(of:#"(?i)\b(it|that)\b"#, options:.regularExpression) != nil
+        guard refersBack else { return [] }
+        for record in previous.suffix(6).reversed() {
+            let title=matches(record.title)
+            if !title.isEmpty { return title }
+            let result=matches(record.result + " " + (record.diagnosis ?? ""))
+            if !result.isEmpty { return result }
         }
-        return action && (appContext || inheritedAppContext)
+        return []
     }
 
     static func inspect(_ query: String, previous: [Record] = []) -> [AppUninstallTarget] {
-        let recentContext = previous.suffix(6).flatMap { [$0.title, $0.result, $0.diagnosis ?? ""] }.joined(separator: " ")
-        let key = normalize(recentContext + " " + query)
-        guard !key.isEmpty else { return [] }
-        return installedApplications().filter { target in
-            let name = normalize(target.name)
-            return name.count >= 4 && (key.contains(name) || name.contains(key))
-        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let installed=installedApplications()
+        let names=Set(matchingNames(query, previous:previous, names:installed.map(\.name)))
+        return installed.filter { names.contains($0.name) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     static func dataCandidates(for target: AppUninstallTarget) -> [AppUninstallData] {
