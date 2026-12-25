@@ -1,6 +1,6 @@
 import Foundation
 
-private final class NoRedirect:NSObject,URLSessionTaskDelegate {
+final class NoRedirect:NSObject,URLSessionTaskDelegate {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,
                     newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void) {
         completionHandler(nil)
@@ -11,42 +11,22 @@ final class Qwen:ConsultationModel {
     static let label="Qwen4-Max"
     typealias JSON=[String:Any]
     enum Failure:Error {case config, http(Int), invalid}
-    // Local developer build only. Never accept an arbitrary API destination from a file.
-    static func credentials() throws -> (URL,String) {
-        let config=URL.applicationSupportDirectory.appendingPathComponent("TiDoctor/qwen.csv")
-        let source=Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("source")
-        let file:URL
-        if FileManager.default.fileExists(atPath:config.path) {
-            file=config
-        } else {
-            guard Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent=="app",
-                  let files=try? FileManager.default.contentsOfDirectory(at:source,includingPropertiesForKeys:nil)
-            .filter({$0.lastPathComponent.hasPrefix("钛医院-apiKey-") && $0.pathExtension=="csv"}),
-                  files.count==1 else {throw Failure.config}
-            file=files[0]
-        }
-        guard let csv=try? String(contentsOf:file,encoding:.utf8) else {throw Failure.config}
-        var fields=[String:String]()
-        for row in csv.split(whereSeparator:{$0.isNewline}) {
-            let pair=row.split(separator:",",maxSplits:1).map{String($0).trimmingCharacters(in:CharacterSet(charactersIn:"\" "))}
-            if pair.count==2 {fields[pair[0]]=pair[1]}
-        }
-        guard let key=fields["apiKey"],key.hasPrefix("sk-"),!key.contains(where:{$0.isWhitespace}),
-              let base=fields["openAiCompatible"],
-              base.range(of:#"^https://ws-[a-z0-9]+\.cn-beijing\.maas\.aliyuncs\.com/compatible-mode/v1$"#,options:.regularExpression) != nil,
-              let url=URL(string:base+"/chat/completions") else {throw Failure.config}
-        return (url,key)
-    }
-
-    let modelID="qwen4-max"
-    var displayName:String {Self.label}
+    let modelID:String
+    let displayName:String
+    let contextIdentifier:String
     private let url:URL
     private let key:String
     private let session:URLSession
 
     init() throws {
-        (url,key)=try Self.credentials()
+        if Distribution.isStandard {
+            guard let relay=Distribution.relay else {throw Failure.config}
+            url=relay;key="";modelID="qwen4-max";displayName=Self.label;contextIdentifier=Self.label
+        } else {
+            guard let profile=ModelStore.selected,profile.valid,let endpoint=profile.endpoint else {throw Failure.config}
+            url=endpoint;key=CommunityKey.read(profile.id) ?? ""
+            modelID=profile.model;displayName=profile.name;contextIdentifier=profile.contextID
+        }
         let config=URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest=35
         config.timeoutIntervalForResource=55
@@ -91,8 +71,12 @@ final class Qwen:ConsultationModel {
 
     func respond(to messages:[ChatMessage],tools:[Diagnostic:String], onText: @escaping @Sendable (String) async -> Void) async throws ->ModelResponse {
         RuntimeLog.write("model request preparation started")
-        var body:JSON=["model":modelID,"messages":messages.map(Self.encode),"enable_thinking":false,"max_tokens":650,
-                       "stream":true,"stream_options":["include_usage":true]]
+        var body:JSON=["model":modelID,"messages":messages.map(Self.encode),"stream":true]
+        if Distribution.isStandard {
+            body["max_tokens"]=650
+            body["enable_thinking"]=false
+            body["stream_options"]=["include_usage":true]
+        }
         if !tools.isEmpty {
             var definitions=[JSON]()
             for kind in Diagnostic.allCases {
@@ -107,7 +91,7 @@ final class Qwen:ConsultationModel {
         }
         var req=URLRequest(url:url,timeoutInterval:35)
         req.httpMethod="POST"
-        req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        if !key.isEmpty {req.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")}
         req.setValue("application/json",forHTTPHeaderField:"Content-Type")
         req.httpBody=try JSONSerialization.data(withJSONObject:body)
         RuntimeLog.write("model request preparation finished")

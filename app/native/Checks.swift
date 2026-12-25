@@ -12,7 +12,6 @@ private struct SlowConsultationModel:ConsultationModel {
 
 @MainActor func verifyCloudTimeout() async {
     let state=StateModel()
-    state.model=Qwen.label
     state.check("今天晚天气怎样")
     precondition(state.scanning==nil && state.thread.isEmpty && !state.notice.isEmpty)
     state.startCloud("电脑为什么卡？",route:.performance,testModel:SlowConsultationModel(),deadlineSeconds:0.1)
@@ -298,7 +297,7 @@ extension Delegate {
     func verifyBackground() {
         precondition(!win.isVisible && NSApp.activationPolicy() == .accessory && item.isVisible)
         let menuHeading = item.menu?.items.first?.view?.subviews.first as? NSTextField
-        precondition(menuHeading?.stringValue == "钛医院 · 本机监控 · \(AppVersion.display)")
+        precondition(menuHeading?.stringValue == "\(L10n.text("钛医院")) · \(L10n.text("本机监控")) · \(AppVersion.display)")
         if let menuHeading { precondition(menuHeading.intrinsicContentSize.width <= menuHeading.frame.width) }
         openMain()
         precondition(win.isVisible && NSApp.activationPolicy() == .regular)
@@ -315,14 +314,14 @@ extension Delegate {
         DispatchQueue.main.asyncAfter(deadline:.now()+3.6) { [self] in
             precondition(item.isVisible && timer?.isValid==true && s.monitor.history.count>=2)
             let menu=item.menu!
-            menu.performActionForItem(at:menu.indexOfItem(withTitle:"打开钛医院"))
+            menu.performActionForItem(at:menu.indexOfItem(withTitle:L10n.text("打开钛医院")))
             precondition(win.isVisible && NSApp.activationPolicy() == .regular && s.question=="保留这份草稿")
             background()
-            menu.performActionForItem(at:menu.indexOfItem(withTitle:"设置"))
+            menu.performActionForItem(at:menu.indexOfItem(withTitle:L10n.text("设置")))
             precondition(win.isVisible && s.page==3)
             print("Verified background monitoring, draft, reopen, settings and system quit reasons")
             fflush(stdout)
-            menu.performActionForItem(at:menu.indexOfItem(withTitle:"退出钛医院"))
+            menu.performActionForItem(at:menu.indexOfItem(withTitle:L10n.text("退出钛医院")))
             preconditionFailure("Status menu did not terminate")
         }
     }

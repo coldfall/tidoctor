@@ -104,11 +104,13 @@ enum ConsultationProgress: Equatable {
 protocol ConsultationModel {
     var modelID:String {get}
     var displayName:String {get}
+    var contextIdentifier:String {get}
     func respond(to messages:[ChatMessage],tools:[Diagnostic:String]) async throws -> ModelResponse
     func respond(to messages:[ChatMessage],tools:[Diagnostic:String], onText: @escaping @Sendable (String) async -> Void) async throws -> ModelResponse
 }
 
 extension ConsultationModel {
+    var contextIdentifier:String {displayName}
     func respond(to messages:[ChatMessage],tools:[Diagnostic:String], onText: @escaping @Sendable (String) async -> Void) async throws -> ModelResponse {
         let response = try await respond(to: messages, tools: tools)
         if response.calls.isEmpty, !response.text.isEmpty { await onText(response.text) }

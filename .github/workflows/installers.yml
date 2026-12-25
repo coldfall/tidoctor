@@ -1,0 +1,40 @@
+name: Build installers
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: Edition to build
+        type: choice
+        options: [community, standard]
+        default: community
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build DMG
+        env:
+          TIDOCTOR_RELAY_URL: ${{ vars.TIDOCTOR_RELAY_URL }}
+          EDITION: ${{ inputs.edition }}
+        run: bash packaging/build-macos.sh "$EDITION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ inputs.edition }}
+          path: dist/macos/*.dmg
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build installer
+        env:
+          RELAY_URL: ${{ vars.TIDOCTOR_RELAY_URL }}
+          EDITION: ${{ inputs.edition }}
+        shell: pwsh
+        run: ./packaging/build-windows.ps1 -Edition $env:EDITION -RelayUrl $env:RELAY_URL
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ inputs.edition }}
+          path: dist/windows/TiDoctor-*.exe

@@ -64,12 +64,19 @@ struct Preferences:View {
                 art("gourd").frame(width:58,height:58).background(jade,in:RoundedRectangle(cornerRadius:13))
                 VStack(alignment:.leading,spacing:6){
                     Text("钛医院").font(.system(size:23,weight:.semibold))
-                    Text("macOS 试用版  ·  \(AppVersion.display)").foregroundStyle(.secondary)
+                    Text(verbatim: "\(L10n.text(Distribution.isStandard ? "标准版" : "社区版"))  ·  \(AppVersion.display)").foregroundStyle(.secondary)
                 }
                 Spacer()
             }.padding(24)
             Divider()
                 VStack(alignment:.leading,spacing:18){
+                    if Distribution.isStandard {
+                        Label("官方模型服务",systemImage:"cloud").font(.headline)
+                        Text(Distribution.relay == nil ? "官方服务地址尚未配置。" : "使用官方提供的 Qwen4 服务，无需填写 API Key。").foregroundStyle(.secondary)
+                    } else {
+                        ModelSettings()
+                    }
+                    Divider()
                     HStack {
                         Label("界面语言",systemImage:"globe").font(.headline)
                         Spacer()
@@ -87,7 +94,7 @@ struct Preferences:View {
                         Toggle("登录时自动启动",isOn:Binding(get:{status == .enabled || status == .requiresApproval},set:change))
                             .labelsHidden().toggleStyle(.switch)
                     }
-                    Text(status == .notFound ? "尚未识别到登录项。打开开关可向系统申请注册。" : status == .requiresApproval ? "已登记，等待系统允许。当前不会自动启动。" : status == .enabled ? "下次登录 Mac 时将自动打开钛医院。" : "关闭后，登录 Mac 时需手动打开钛医院。").foregroundStyle(.secondary).padding(.top,-10)
+                    Text(verbatim: L10n.text(status == .notFound ? "尚未识别到登录项。打开开关可向系统申请注册。" : status == .requiresApproval ? "已登记，等待系统允许。当前不会自动启动。" : status == .enabled ? "下次登录 Mac 时将自动打开钛医院。" : "关闭后，登录 Mac 时需手动打开钛医院。")).foregroundStyle(.secondary).padding(.top,-10)
                     if status == .notFound && !problem.isEmpty {Text("请将钛医院移至「应用程序」后重新打开，或在系统登录项中手动添加。").foregroundStyle(.orange)}
                     if !problem.isEmpty {Text(problem).foregroundStyle(.orange)}
                     Button("在系统设置中查看登录项 ↗"){SMAppService.openSystemSettingsLoginItems()}.buttonStyle(.plain).foregroundStyle(jade)
@@ -99,12 +106,12 @@ struct Preferences:View {
                     }
                     if !result.isEmpty {Text(result).foregroundStyle(.secondary)}
                     DisclosureGroup("本版更新记录",isExpanded:$notes){
-                        Text("• 默认使用 Qwen4-Max，支持连续追问和启动项检查。\n• 支持查看本机配置、资源曲线和事件告警。\n• 问诊支持图片、视频与剪贴板附件。").lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
+                        Text("• 支持自定义模型、连续追问和启动项检查。\n• 支持查看本机配置、资源曲线和事件告警。\n• 问诊支持图片、视频与剪贴板附件。").lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
                     }
                     Divider()
                     Label("关于我们",systemImage:"info.circle").font(.headline)
                     Text("钛医院是一款电脑管家，帮助您了解电脑状态，通过问答排查使用中遇到的问题。").lineSpacing(4)
-                    Text("本机监控数据保存在这台 Mac 上。文字问诊在本机保存，可在问诊记录中清空。默认使用 Qwen4-Max，将本次问题、同次问诊最近 4 轮中的云端对话及按需统计发送至百炼北京。启动项详细名单仅保存在本机。按需发送进程名称与占用、崩溃报告应用名和类型等摘要，可手动选择本地诊断。附件只供预览，不执行清理。").foregroundStyle(.secondary).lineSpacing(4)
+                    Text("本机监控数据保存在这台 Mac 上。文字问诊在本机保存，可在问诊记录中清空。使用所选模型，将本次问题、同次问诊最近 4 轮中的云端对话及按需统计发送至模型服务。启动项详细名单仅保存在本机。按需发送进程名称与占用、崩溃报告应用名和类型等摘要，附件只供预览，不执行清理。").foregroundStyle(.secondary).lineSpacing(4)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(24)
           }.frame(maxWidth:720).background(.white,in:RoundedRectangle(cornerRadius:16))
            .overlay(RoundedRectangle(cornerRadius:16).stroke(jade.opacity(0.15)))
@@ -112,6 +119,149 @@ struct Preferences:View {
         }
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in status=SMAppService.mainApp.status}
          .onReceive(NotificationCenter.default.publisher(for:NSWindow.didBecomeKeyNotification)){_ in status=SMAppService.mainApp.status}
+    }
+}
+
+struct ModelSettings:View {
+    @AppStorage(ModelStore.selectionKey) private var selected="default"
+    @State private var profiles=ModelStore.profiles
+    @State private var editing:ModelProfile?
+    @State private var removing:ModelProfile?
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            Label("自定义模型",systemImage:"slider.horizontal.3").font(.headline)
+            Text("支持 OpenAI Chat Completions 格式。完整问诊需要模型支持流式输出和工具调用。密钥保存在当前用户的应用数据目录。")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(profiles) {profile in
+                HStack {
+                    Button {selected=profile.id;ModelStore.select(profile.id)} label: {
+                        Image(systemName:selected==profile.id ? "largecircle.fill.circle":"circle")
+                    }.buttonStyle(.plain).foregroundStyle(jade)
+                    VStack(alignment:.leading) {
+                        Text(profile.name).font(.headline)
+                        Text(profile.model).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("编辑") {editing=profile}
+                    Button("删除") {removing=profile}
+                }
+            }
+            Button("添加模型") {
+                editing=ModelProfile(id:UUID().uuidString,name:"",model:"",address:"",fullURL:false)
+            }
+        }
+        .sheet(item:$editing) {profile in
+            ModelEditor(profile:profile) {updated in
+                if let index=profiles.firstIndex(where:{$0.id==updated.id}) {profiles[index]=updated}
+                else {profiles.append(updated);selected=updated.id;ModelStore.select(updated.id)}
+                ModelStore.save(profiles)
+                if !profiles.contains(where:{$0.id==selected}) {selected=updated.id;ModelStore.select(updated.id)}
+            }
+        }
+        .confirmationDialog("删除这个模型配置？",isPresented:Binding(get:{removing != nil},set:{if !$0 {removing=nil}})) {
+            Button("删除模型",role:.destructive) {
+                guard let profile=removing else{return}
+                guard CommunityKey.clear(profile.id) else{return}
+                profiles.removeAll{$0.id==profile.id}
+                ModelStore.save(profiles)
+                if selected==profile.id {selected=profiles.first?.id ?? "";ModelStore.select(selected)}
+                removing=nil
+            }
+            Button("取消",role:.cancel){removing=nil}
+        }
+    }
+}
+
+struct ModelEditor:View {
+    @Environment(\.dismiss) private var dismiss
+    @State var profile:ModelProfile
+    let onSave:(ModelProfile)->Void
+    @State private var key=""
+    @State private var original:ModelProfile?
+    @State private var removeKey=false
+    @State private var savedKey=false
+    @State private var status=""
+    @State private var checking=false
+
+    init(profile:ModelProfile,onSave:@escaping (ModelProfile)->Void) {
+        _profile=State(initialValue:profile)
+        self.onSave=onSave
+    }
+
+    private func prepared()->ModelProfile {
+        var p=profile
+        p.address=p.address.trimmingCharacters(in:.whitespacesAndNewlines)
+        p.model=p.model.trimmingCharacters(in:.whitespacesAndNewlines)
+        p.name=p.name.trimmingCharacters(in:.whitespacesAndNewlines)
+        if p.name.isEmpty {p.name=String(p.model.prefix(32))}
+        return p
+    }
+    private func usableKey(_ p:ModelProfile,readStored:Bool)->String? {
+        let entered=key.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !entered.contains(where:{$0.isWhitespace}) else{return nil}
+        if !entered.isEmpty {return entered}
+        if removeKey {return ""}
+        if savedKey && original?.endpoint != p.endpoint {return nil}
+        return readStored ? (CommunityKey.read(p.id) ?? "") : ""
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text("自定义模型").font(.title2.bold())
+            Text("API 格式").font(.headline)
+            Text("OpenAI Chat Completions").foregroundStyle(.secondary)
+            Toggle("完整 URL",isOn:$profile.fullURL)
+            VStack(alignment:.leading,spacing:5) {
+                Text(profile.fullURL ? "完整请求 URL" : "请求基础地址").font(.headline)
+                TextField("",text:$profile.address).accessibilityLabel(profile.fullURL ? "完整请求 URL" : "请求基础地址")
+                Text(profile.fullURL ? "填写完整的 Chat Completions 请求地址。" : "例如 https://api.openai.com/v1，系统会补充 /chat/completions。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(alignment:.leading,spacing:5) {
+                Text("模型 ID").font(.headline)
+                TextField("",text:$profile.model).accessibilityLabel("模型 ID")
+            }
+            VStack(alignment:.leading,spacing:5) {
+                Text("模型显示名称（可选）").font(.headline)
+                TextField("",text:$profile.name).accessibilityLabel("模型显示名称（可选）")
+            }
+            VStack(alignment:.leading,spacing:5) {
+                Text("API 密钥").font(.headline)
+                SecureField("",text:$key).accessibilityLabel("API 密钥")
+                Text(savedKey ? "已保存密钥，留空保留" : "无鉴权服务可留空")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if savedKey {Toggle("移除已保存的密钥",isOn:$removeKey)}
+            if savedKey {Text("更换请求地址时，请重新输入密钥或选择移除密钥。").font(.caption).foregroundStyle(.secondary)}
+            HStack {
+                Button(checking ? "连接中…" : "检查连接") {
+                    let p=prepared()
+                    guard p.valid,let secret=usableKey(p,readStored:true) else {status="请检查配置，修改地址后需重新输入密钥。";return}
+                    checking=true;status=""
+                    Task { @MainActor in
+                        status=await ModelStore.check(p,key:secret)
+                        checking=false
+                    }
+                }.disabled(checking)
+                Spacer()
+                Button("取消"){dismiss()}
+                Button("保存") {
+                    let p=prepared()
+                    guard p.valid,let secret=usableKey(p,readStored:false) else {status="请检查地址、模型 ID 和密钥。";return}
+                    if !key.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+                        guard CommunityKey.save(secret,id:p.id) else {status="无法写入用户应用数据目录，请检查写入权限。";return}
+                    } else if removeKey && !CommunityKey.clear(p.id) {status="无法清除密钥。";return}
+                    onSave(p);dismiss()
+                }.keyboardShortcut(.defaultAction).disabled(checking)
+            }
+            Text("检查连接会发送一条简短请求，可能消耗少量 Token。").font(.caption).foregroundStyle(.secondary)
+            if !status.isEmpty {Text(status).font(.callout)}
+        }
+        .textFieldStyle(.roundedBorder).padding(22).frame(width:480)
+        .onAppear {
+            original=ModelStore.profiles.first(where:{$0.id==profile.id})
+            savedKey=CommunityKey.exists(profile.id)
+        }
     }
 }
 

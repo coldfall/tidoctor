@@ -2,6 +2,84 @@ import SwiftUI
 
 struct ReadableAnswer: View {
     let text: String
+    private enum Block {
+        case line(String)
+        case table([String], [[String]], [TextAlignment])
+    }
+    private func cells(_ line:String)->[String] {
+        var values=[String](), current="", escaped=false
+        for character in line {
+            if escaped {
+                if character != "|" && character != "\\" {current.append("\\")}
+                current.append(character);escaped=false
+            } else if character == "\\" {escaped=true}
+            else if character == "|" {values.append(current);current=""}
+            else {current.append(character)}
+        }
+        if escaped {current.append("\\")}
+        values.append(current)
+        if line.hasPrefix("|") && !values.isEmpty {values.removeFirst()}
+        if line.hasSuffix("|") && !values.isEmpty {values.removeLast()}
+        return values.map{$0.trimmingCharacters(in:.whitespaces)}
+    }
+    private func blocks()->[Block] {
+        let lines=text.components(separatedBy:"\n").map{$0.trimmingCharacters(in:.whitespacesAndNewlines)}
+        var result=[Block](), index=0
+        while index<lines.count {
+            let line=lines[index]
+            if line.contains("|"),index+1<lines.count {
+                let header=cells(line), separators=cells(lines[index+1])
+                let valid=header.count>=2 && separators.count==header.count && separators.allSatisfy {
+                    $0.range(of:#"^:?-{3,}:?$"#,options:.regularExpression) != nil
+                }
+                if valid {
+                    let align:[TextAlignment]=separators.map {
+                        $0.hasSuffix(":") ? ($0.hasPrefix(":") ? .center:.trailing):.leading
+                    }
+                    index+=2
+                    var rows=[[String]]()
+                    while index<lines.count && lines[index].contains("|") {
+                        let row=cells(lines[index])
+                        if row.count != header.count {break}
+                        rows.append(row);index+=1
+                    }
+                    result.append(.table(header,rows,align))
+                    continue
+                }
+            }
+            result.append(.line(line));index+=1
+        }
+        return result
+    }
+    private func table(_ header:[String],_ rows:[[String]],_ alignment:[TextAlignment])->some View {
+        let all=[header]+rows
+        let widths=header.indices.map { column -> CGFloat in
+            let length=all.map { row in
+                row[column].reduce(0.0) { total, character in
+                    total+(character.unicodeScalars.contains(where:{$0.value>255}) ? 14:8)
+                }
+            }.max() ?? 80
+            return min(420,max(76,length+20))
+        }
+        return ScrollView(.horizontal) {
+            VStack(alignment:.leading,spacing:0) {
+                ForEach(all.indices,id:\.self) { row in
+                    HStack(alignment:.top,spacing:0) {
+                        ForEach(header.indices,id:\.self) { column in
+                            inline(all[row][column])
+                                .fontWeight(row==0 ? .semibold:.regular)
+                                .multilineTextAlignment(alignment[column])
+                                .frame(width:widths[column]-20,alignment:
+                                    alignment[column] == .center ? .center : alignment[column] == .trailing ? .trailing : .leading)
+                                .padding(.horizontal,10).padding(.vertical,8)
+                        }
+                    }
+                    .background(row==0 ? Color.secondary.opacity(0.09):Color.clear)
+                    Divider()
+                }
+            }.font(.callout)
+        }
+    }
     private func inline(_ value: String) -> Text {
         if let attributed = try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
             return Text(attributed)
@@ -10,8 +88,12 @@ struct ReadableAnswer: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { _, raw in
-                let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let content=blocks()
+            ForEach(content.indices, id: \.self) { index in
+                switch content[index] {
+                case let .table(header,rows,alignment):
+                    table(header,rows,alignment)
+                case let .line(line):
                 if line.hasPrefix("#") {
                     let title = String(line.drop(while: { $0 == "#" })).trimmingCharacters(in: .whitespaces)
                     inline(title).font(.system(size: 17, weight: .semibold)).padding(.top, 5)
@@ -22,6 +104,7 @@ struct ReadableAnswer: View {
                     }
                 } else if !line.isEmpty {
                     inline(line).lineSpacing(6)
+                }
                 }
             }
         }

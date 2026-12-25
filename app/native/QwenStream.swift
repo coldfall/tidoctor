@@ -53,7 +53,8 @@ struct QwenStream {
     }
 
     func response() throws -> ModelResponse {
-        guard done, finishReason == (calls.isEmpty ? "stop" : "tool_calls") else { throw Qwen.Failure.invalid }
+        let validFinish = calls.isEmpty ? (finishReason == "stop" || finishReason == "length") : finishReason == "tool_calls"
+        guard done, validFinish else { throw Qwen.Failure.invalid }
         var completed = [ToolCall]()
         for index in calls.keys.sorted() {
             guard let call = calls[index], !call.id.isEmpty, !call.name.isEmpty, !call.arguments.isEmpty else { throw Qwen.Failure.invalid }

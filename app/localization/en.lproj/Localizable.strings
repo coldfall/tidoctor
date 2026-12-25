@@ -8,7 +8,7 @@
 "电脑哪里不太对劲？" = "What seems wrong with your computer?";
 "说说您遇到的情况，老夫来帮您把脉。" = "Describe the issue and we'll help diagnose it.";
 "试试「哪些文件能清理？」查看本机目录占用。" = "Try “Which files could I clean up?” to inspect storage usage.";
-"一键把脉" = "Run health check";
+"一键把脉" = "Check Health";
 "换一批" = "More suggestions";
 "钛医" = "Ti Doctor";
 "查看详细诊断" = "Show diagnostic details";
@@ -72,3 +72,172 @@
 "本地诊断" = "Local diagnostics";
 "钛医院是一款电脑管家，帮助您了解电脑状态，通过问答排查使用中遇到的问题。" = "Ti Doctor helps you understand your computer and troubleshoot issues through conversations.";
 "按已统计空间比较，父子目录不重复展示。" = "Comparison uses measured space without counting parent and child directories twice.";
+
+"标准版" = "Standard Edition";
+"社区版" = "Community Edition";
+"官方模型服务" = "Official model service";
+"官方服务地址尚未配置。" = "The official service address is not configured.";
+"使用官方提供的 Qwen4 服务，无需填写 API Key。" = "Uses the official Qwen4 service. No API key is required.";
+"模型 API Key" = "Model API Key";
+"社区版使用您自己的百炼 API Key，密钥保存在系统钥匙串中。" = "Community Edition uses your own Bailian API key, stored in the system Keychain.";
+"输入百炼 API Key" = "Enter Bailian API Key";
+"保存密钥" = "Save key";
+"清除密钥" = "Remove key";
+"请输入有效密钥。" = "Enter a valid key.";
+"密钥已保存。" = "Key saved.";
+"无法写入钥匙串。" = "Could not write to Keychain.";
+"密钥已清除。" = "Key removed.";
+"无法清除密钥。" = "Could not remove key.";
+"尚未设置密钥" = "No key configured";
+"已保存密钥" = "Key saved";
+
+"百炼服务地址" = "Bailian service address";
+"默认使用百炼公共地址。使用北京工作空间时可填写该工作空间的兼容接口基础地址。" = "Uses the public Bailian endpoint by default. You can enter a Beijing workspace compatible API base address.";
+"保存配置" = "Save configuration";
+"请输入有效的百炼 HTTPS 基础地址。" = "Enter a valid Bailian HTTPS base address.";
+"配置已保存。" = "Configuration saved.";
+"连接中…" = "Connecting…";
+"检查已保存的连接" = "Check saved connection";
+"连接检查会发送一条简短的模型请求。" = "The connection check sends a short model request.";
+"请先保存有效的 API Key 和服务地址。" = "Save a valid API key and service address first.";
+"服务返回格式异常。" = "The service returned an unexpected response.";
+"连接成功，Qwen4-Max 可以响应。" = "Connected. Qwen4-Max can respond.";
+"认证失败，请检查 API Key 和工作空间地址。" = "Authentication failed. Check the API key and workspace address.";
+"找不到模型或接口，请检查工作空间是否开通 Qwen4-Max。" = "Model or endpoint not found. Check Qwen4-Max access in the workspace.";
+"服务请求过于频繁或额度不足。" = "Rate limit reached or quota unavailable.";
+"连接失败，请检查网络和服务地址。" = "Connection failed. Check the network and service address.";
+"自定义模型" = "Custom models";
+"支持 OpenAI Chat Completions 格式。完整问诊需要模型支持流式输出和工具调用。密钥保存在系统钥匙串中。" = "OpenAI Chat Completions is supported. Full diagnostics require streaming and tool calling. Keys are stored in Keychain.";
+"API 格式" = "API format";
+"完整 URL" = "Full URL";
+"完整请求 URL" = "Full request URL";
+"请求基础地址" = "Base URL";
+"填写完整的 Chat Completions 请求地址。" = "Enter the full Chat Completions request URL.";
+"例如 https://api.openai.com/v1，系统会补充 /chat/completions。" = "For example, https://api.openai.com/v1. /chat/completions is appended automatically.";
+"模型 ID" = "Model ID";
+"模型显示名称（可选）" = "Display name (optional)";
+"已保存密钥，留空保留" = "Key saved, leave blank to keep";
+"API 密钥（无鉴权服务可留空）" = "API key (optional for unauthenticated services)";
+"移除已保存的密钥" = "Remove saved key";
+"更换请求地址时，请重新输入密钥或选择移除密钥。" = "When changing the URL, enter a new key or remove the saved key.";
+"检查连接" = "Check connection";
+"检查连接会发送一条简短请求，可能消耗少量 Token。" = "The connection check sends a short request and may use a few tokens.";
+"添加模型" = "Add model";
+"编辑" = "Edit";
+"删除" = "Delete";
+"删除这个模型配置？" = "Delete this model configuration?";
+"删除模型" = "Delete model";
+"配置模型…" = "Configure models…";
+"配置模型" = "Configure models";
+"连接成功，模型可以响应。" = "Connected. The model can respond.";
+"认证失败，请检查 API Key。" = "Authentication failed. Check the API key.";
+"找不到模型或接口，请检查请求地址和模型 ID。" = "Model or endpoint not found. Check the URL and model ID.";
+
+"支持 OpenAI Chat Completions 格式。完整问诊需要模型支持流式输出和工具调用。密钥保存在应用文件夹内。" = "OpenAI Chat Completions is supported. Full diagnostics require streaming and tool calling. Keys are stored in the app folder.";
+"无法写入应用文件夹，请检查写入权限。" = "Could not write to the app folder. Check its permissions.";
+
+"支持 OpenAI Chat Completions 格式。完整问诊需要模型支持流式输出和工具调用。密钥保存在当前用户的应用数据目录。" = "OpenAI Chat Completions is supported. Full diagnostics require streaming and tool calling. Keys are stored in your user application data directory.";
+"无法写入用户应用数据目录，请检查写入权限。" = "Could not write to your user application data directory. Check its permissions.";
+
+"无鉴权服务可留空" = "Leave blank for services without authentication";
+"内存" = "Memory";
+"磁盘可用" = "Disk free";
+"峰值" = "Peak";
+"采集中…" = "Collecting…";
+"系统" = "System";
+"处理器" = "Processor";
+"核心" = "Cores";
+"物理内存" = "Physical memory";
+"设备" = "Device";
+"已占用" = "Used";
+"可用空间" = "Available";
+"共" = "of";
+"本机配置" = "Local hardware";
+"系统盘" = "System disk";
+"显卡与显存" = "Graphics and VRAM";
+"设备概况" = "Device overview";
+"常用驱动" = "Common drivers";
+"事件告警" = "Events and alerts";
+"性能历史" = "Performance history";
+"本地记录读写异常" = "Local history storage error";
+"每 3 秒采样 · 最近 24 小时" = "Sampled every 3 seconds · Last 24 hours";
+"15 分钟" = "15 min";
+"1 小时" = "1 hour";
+"24 小时" = "24 hours";
+"内存按应用、内核常驻和压缩内存估算。磁盘显示系统卷可用空间，不含可清除缓存。" = "Memory is estimated from app, wired and compressed memory. Disk space reflects available space on the system volume, excluding purgeable cache.";
+"系统未返回显卡信息" = "No graphics information returned";
+"正在读取显卡…" = "Loading graphics information…";
+"已加载的常用驱动与内核扩展" = "Loaded common drivers and kernel extensions";
+"筛选类别或名称" = "Filter by category or name";
+"按内核扩展名称归类，未涵盖所有用户态驱动。未列出不代表缺失。" = "Grouped by kernel extension name. User-space drivers are not fully covered. An unlisted driver is not necessarily missing.";
+"读取中…" = "Loading…";
+"系统没有返回可识别的已加载驱动" = "No recognizable loaded drivers returned";
+"没有匹配项" = "No matches";
+"最近事件" = "Recent events";
+"只看告警" = "Warnings only";
+"连续 3 次采样达到阈值时记录告警。CPU、内存 90%，系统盘 95%。保留最近 200 条。" = "Alerts are recorded after 3 consecutive samples at or above the threshold. CPU and memory 90%, system disk 95%. The latest 200 events are retained.";
+"暂无符合条件的事件" = "No matching events";
+"事件" = "Event";
+"告警" = "Warning";
+"复制" = "Copy";
+"已复制" = "Copied";
+"复制失败" = "Copy failed";
+"当前页" = "Current page";
+"复制本页" = "Copy page";
+"带入问诊" = "Add to consultation";
+"刷新配置" = "Refresh hardware";
+"将当前页追加到问诊草稿，不自动发送" = "Append this page to the consultation draft without sending it";
+"显卡" = "Graphics";
+"声音" = "Audio";
+"网络" = "Network";
+"蓝牙" = "Bluetooth";
+"存储" = "Storage";
+"外设" = "Peripherals";
+"查看本机系统监控" = "Open system monitor";
+"提问" = "Question";
+"查看原始检查记录" = "View raw inspection record";
+"保存" = "Save";
+"删除本地档案…" = "Delete local archive…";
+"在系统设置中查看登录项 ↗" = "View login items in System Settings ↗";
+"将清除问诊、草稿、备注、快照、监控、调用统计及旧版问诊和监控文件。已导出的备份不受影响。此操作无法撤销。" = "This removes consultations, drafts, notes, snapshots, monitoring data, usage statistics and legacy consultation and monitoring files. Exported backups are unaffected. This cannot be undone.";
+"将覆盖现有问诊、快照、备注与监控记录，并清空当前草稿。建议先导出备份。" = "This replaces existing consultations, snapshots, notes and monitoring records and clears the current draft. Export a backup first.";
+"替换" = "Replace";
+"永久删除" = "Delete permanently";
+"请将钛医院移至「应用程序」后重新打开，或在系统登录项中手动添加。" = "Move Ti Doctor to Applications and reopen it, or add it manually in Login Items.";
+"API 密钥 / SQLite 明文保存在本机，移除应用后仍会保留。原始采样保留 30 天，每日汇总与问诊长期保留。" = "API keys and SQLite data are stored locally in plain text and remain after removing the app. Raw samples are kept for 30 days. Daily summaries and consultations are retained long term.";
+"本机监控数据保存在这台 Mac 上。文字问诊在本机保存，可在问诊记录中清空。使用所选模型，将本次问题、同次问诊最近 4 轮中的云端对话及按需统计发送至模型服务。启动项详细名单仅保存在本机。按需发送进程名称与占用、崩溃报告应用名和类型等摘要，附件只供预览，不执行清理。" = "Monitoring data and text consultations are stored on this Mac. You can clear consultations in history. The selected model receives the current question, cloud conversations from the last 4 turns of this consultation and statistics as needed. Detailed startup lists remain local. Process names and usage, crash report app names and types may be sent as summaries when needed. Attachments are for preview only and do not trigger cleanup.";
+"分析磁盘占用" = "Analyze disk usage";
+"发送时图片将上传至所选云模型，每次最多 3 张。" = "Images are uploaded to the selected cloud model when sent, up to 3 at a time.";
+"取消检查" = "Cancel check";
+"将删除本机问诊历史和当前对话，无法撤销。" = "This deletes local consultation history and the current conversation. This cannot be undone.";
+"开始把脉" = "Start health check";
+"搜索标题、问题和回复" = "Search titles, questions and replies";
+"操作模式" = "Operation mode";
+"放弃并新建" = "Discard and start new";
+"沿用 " = "Continue ";
+"清空" = "Clear";
+"老夫先为您的电脑做一次全面把脉，了解当前运行状况。" = "I’ll run a full health check to review your computer’s current status.";
+"重新检查磁盘" = "Recheck disk";
+"需要留意：" = "Needs attention：";
+
+"尚未识别到登录项。打开开关可向系统申请注册。" = "No login item was found. Turn on the switch to request registration with macOS.";
+
+"已登记，等待系统允许。当前不会自动启动。" = "Registered, awaiting macOS approval. The app will not launch automatically yet.";
+
+"下次登录 Mac 时将自动打开钛医院。" = "Ti Doctor will open automatically the next time you log in to your Mac.";
+
+"关闭后，登录 Mac 时需手动打开钛医院。" = "When disabled, open Ti Doctor manually after logging in to your Mac.";
+
+"钛医院" = "Ti Doctor";
+
+"本机监控" = "Local Monitor";
+
+"打开钛医院" = "Open Ti Doctor";
+
+"退出钛医院" = "Quit Ti Doctor";
+
+"导航·电脑问诊" = "Support";
+
+"导航·系统监控" = "Monitor";
+
+"导航·问诊记录" = "History";

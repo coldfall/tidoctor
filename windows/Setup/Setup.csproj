@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>TiDoctorSetup</AssemblyName>
+    <Edition Condition="'$(Edition)' == ''">Community</Edition>
+    <DefineConstants Condition="'$(Edition)' == 'Standard'">$(DefineConstants);STANDARD_EDITION</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(Payload)" LogicalName="TiDoctor.payload.zip" Condition="'$(Payload)' != ''" />
+  </ItemGroup>
+</Project>

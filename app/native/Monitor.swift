@@ -1,6 +1,24 @@
 import SwiftUI
 import Darwin
 
+// Stored hardware and event values can contain Chinese text from older records.
+private func monitorValue(_ value:String)->String {
+    guard L10n.text("内存") != "内存" else{return value}
+    let substitutions:[(String,String)]=[
+        (" 核"," cores"),(" 线程"," threads"),("共享上限 ","Shared limit "),
+        ("系统共享或未报告","System shared or not reported"),
+        ("未读取到系统盘信息","System disk information unavailable"),
+        ("读取中…","Loading…"),("未读取到","Unavailable"),("未知显卡","Unknown GPU"),
+        ("开始监测本机资源","Local resource monitoring started"),
+        ("监测恢复，期间缺少采样记录","Monitoring resumed after a sampling gap"),
+        ("占用连续 3 次达到或超过 "," usage reached or exceeded "),
+        ("（当前 "," (current "),("）",")"),("占用已降至 "," usage fell to "),
+        ("内存","Memory"),("系统盘","System disk")
+    ]
+    return substitutions.reduce(value){$0.replacingOccurrences(of:$1.0,with:$1.1)}
+}
+private func monitorText(_ key:String)->Text {Text(verbatim:L10n.text(key))}
+
 struct Probe {
     var previous:[UInt32]?
     mutating func sample()->Reading {
@@ -226,13 +244,13 @@ struct Trend:View {
         VStack(spacing:10){
             HStack{
                 Image(systemName:cpu ? "cpu":"memorychip").foregroundColor(color)
-                Text(cpu ? "CPU":"内存").bold()
+                monitorText(cpu ? "CPU":"内存").bold()
                 Text(pct(data.last.flatMap(get))).font(.system(size:20,weight:.semibold)).monospacedDigit()
                 Spacer()
                 if let p=point {
                     Text(p.time,style:.time);Text(pct(get(p))).bold()
                 }else{
-                    Text("峰值 "+pct(values.max())).foregroundStyle(.secondary)
+                    Text(L10n.text("峰值")+" "+pct(values.max())).foregroundStyle(.secondary)
                 }
             }
             GeometryReader {geo in
@@ -262,7 +280,7 @@ struct Trend:View {
             HStack{
                 Text(start.formatted(.dateTime.hour().minute().second()))
                 Spacer()
-                Text(values.count<2 ? "采集中…":"0 – 100%")
+                monitorText(values.count<2 ? "采集中…":"0 – 100%")
                 Spacer()
                 Text(end.formatted(.dateTime.hour().minute().second()))
             }.font(.caption).foregroundStyle(.secondary)
@@ -292,10 +310,10 @@ struct CopyInfo:View {
             HStack(spacing:5){
                 Image(systemName:feedback == nil ? "doc.on.doc":feedback=="已复制" ? "checkmark":"exclamationmark.triangle")
                     .font(.system(size:12)).frame(width:18,height:18)
-                if !label.isEmpty {Text(feedback ?? label)}
+                if !label.isEmpty {monitorText(feedback ?? label)}
             }.foregroundColor(feedback=="复制失败" ? .red:jade).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(text.isEmpty).help(feedback ?? "复制"+name)
-         .accessibilityLabel(feedback ?? "复制"+name)
+        }.buttonStyle(.plain).disabled(text.isEmpty).help(L10n.text(feedback ?? "复制")+((feedback == nil) ? " "+L10n.text(name):""))
+         .accessibilityLabel(L10n.text(feedback ?? "复制")+" "+L10n.text(name))
     }
 }
 
@@ -313,7 +331,7 @@ struct MonitorView:View {
         ("物理内存",memoryCapacity(ProcessInfo.processInfo.physicalMemory))
     ]}
     var diskInfo:[(String,String)] {[
-        ("设备",h.drive),("已占用",pct(r.used)+"  ·  共 "+capacity(r.total)),("可用空间",capacity(r.free))
+        ("设备",h.drive),("已占用",pct(r.used)+"  ·  "+L10n.text("共")+" "+capacity(r.total)),("可用空间",capacity(r.free))
     ]}
     var cards:[(String,[(String,String)])] {[
         ("本机配置",specs),("系统盘",diskInfo),
@@ -321,14 +339,14 @@ struct MonitorView:View {
     ]}
     var rows:[Driver] {h.drivers.filter{search.isEmpty || ($0.name+$0.group).localizedCaseInsensitiveContains(search)}}
     var filtered:[MonitorEvent] {m.events.filter{!onlyWarnings || $0.warning}}
-    func line(_ d:Driver)->String {"\(d.group)　\(d.name)　v\(d.version)"}
+    func line(_ d:Driver)->String {"\(L10n.text(d.group))　\(d.name)　v\(d.version)"}
     func line(_ e:MonitorEvent)->String {
-        e.time.formatted(date:.abbreviated,time:.standard)+(e.warning ? "  [告警] ":"  [事件] ")+e.text
+        e.time.formatted(date:.abbreviated,time:.standard)+(e.warning ? "  ["+L10n.text("告警")+"] ":"  ["+L10n.text("事件")+"] ")+monitorValue(e.text)
     }
     func block(_ i:Int)->String {
         let (heading,fields)=cards[i]
         guard !fields.isEmpty else{return ""}
-        return "【"+heading+"】\n"+fields.map{$0.0+"："+$0.1}.joined(separator:"\n")
+        return "【"+L10n.text(heading)+"】\n"+fields.map{L10n.text($0.0)+"："+monitorValue($0.1)}.joined(separator:"\n")
     }
     var pageText:String {
         if tab==0 {return cards.indices.map(block).filter{!$0.isEmpty}.joined(separator:"\n\n")}
@@ -338,8 +356,8 @@ struct MonitorView:View {
     }
     func row(_ key:String,_ value:String)->some View {
         HStack(alignment:.firstTextBaseline){
-            Text(key).foregroundStyle(.secondary).frame(width:63,alignment:.leading)
-            Text(value).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+            monitorText(key).foregroundStyle(.secondary).frame(width:90,alignment:.leading)
+            Text(verbatim:monitorValue(value)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:2)
             CopyInfo(name:key,text:key+"："+value)
         }
@@ -355,7 +373,7 @@ struct MonitorView:View {
         ForEach(cards[i].1,id:\.0){pair in row(pair.0,pair.1)}
     }
     func title(_ icon:String,_ label:String)->some View {
-        Label(label,systemImage:icon).font(.headline).foregroundColor(jade)
+        Label {monitorText(label)} icon:{Image(systemName:icon)}.font(.headline).foregroundColor(jade)
     }
     var overview:some View {
         VStack(spacing:13) {
@@ -378,10 +396,10 @@ struct MonitorView:View {
             }
             VStack(alignment:.leading,spacing:10){
                 cardTitle(2,"display")
-                if h.gpu.isEmpty {Text(h.ready ? "系统未返回显卡信息":"正在读取显卡…")}
+                if h.gpu.isEmpty {monitorText(h.ready ? "系统未返回显卡信息":"正在读取显卡…")}
                 fields(2)
             }.panel()
-            Text("内存按应用、内核常驻和压缩内存估算。磁盘显示系统卷可用空间，不含可清除缓存。").font(.caption).foregroundStyle(.secondary)
+            monitorText("内存按应用、内核常驻和压缩内存估算。磁盘显示系统卷可用空间，不含可清除缓存。").font(.caption).foregroundStyle(.secondary)
         }
     }
     var drivers:some View {
@@ -389,14 +407,14 @@ struct MonitorView:View {
             HStack{
                 title("puzzlepiece.extension","已加载的常用驱动与内核扩展")
                 Spacer()
-                TextField("筛选类别或名称",text:$search).frame(width:200)
+                TextField("",text:$search,prompt:Text(verbatim:L10n.text("筛选类别或名称"))).frame(width:200)
             }
-            Text("按内核扩展名称归类，未涵盖所有用户态驱动。未列出不代表缺失。").font(.caption).foregroundStyle(.secondary)
-            if rows.isEmpty {Text(!h.ready ? "读取中…":h.drivers.isEmpty ? "系统没有返回可识别的已加载驱动":"没有匹配项")}
+            monitorText("按内核扩展名称归类，未涵盖所有用户态驱动。未列出不代表缺失。").font(.caption).foregroundStyle(.secondary)
+            if rows.isEmpty {monitorText(!h.ready ? "读取中…":h.drivers.isEmpty ? "系统没有返回可识别的已加载驱动":"没有匹配项")}
             ForEach(rows){d in
                 Divider()
                 HStack{
-                    Text(d.group).foregroundColor(jade).frame(width:55,alignment:.leading)
+                    monitorText(d.group).foregroundColor(jade).frame(width:75,alignment:.leading)
                     Text(d.name).textSelection(.enabled);Spacer()
                     Text("v"+d.version).foregroundStyle(.secondary)
                     CopyInfo(name:d.name,text:line(d))
@@ -409,15 +427,15 @@ struct MonitorView:View {
             HStack{
                 title("bell","最近事件")
                 Spacer()
-                Toggle("只看告警",isOn:$onlyWarnings)
+                Toggle(isOn:$onlyWarnings) {monitorText("只看告警")}
             }
-            Text("连续 3 次采样达到阈值时记录告警。CPU、内存 90%，系统盘 95%。保留最近 200 条。").foregroundStyle(.secondary)
-            if filtered.isEmpty {Text("暂无符合条件的事件")}
+            monitorText("连续 3 次采样达到阈值时记录告警。CPU、内存 90%，系统盘 95%。保留最近 200 条。").foregroundStyle(.secondary)
+            if filtered.isEmpty {monitorText("暂无符合条件的事件")}
             ForEach(filtered){event in
                 Divider()
                 HStack{
                     Image(systemName:event.warning ? "exclamationmark.triangle.fill":"info.circle").foregroundColor(event.warning ? .orange:jade)
-                    Text(event.text)
+                    Text(verbatim:monitorValue(event.text))
                     Spacer()
                     Text(event.time.formatted(date:.abbreviated,time:.standard)).foregroundStyle(.secondary)
                     CopyInfo(name:"事件",text:line(event))
@@ -429,18 +447,18 @@ struct MonitorView:View {
         let samples=Array(m.history.filter({r.time.timeIntervalSince($0.time)<=Double(minutes*60)}))
         VStack(spacing:14){
             HStack{
-                Text("性能历史").font(.title3.bold())
-                Text(m.storageError ? "本地记录读写异常":"每 3 秒采样 · 最近 24 小时").foregroundStyle(.secondary).font(.caption)
+                monitorText("性能历史").font(.title3.bold())
+                monitorText(m.storageError ? "本地记录读写异常":"每 3 秒采样 · 最近 24 小时").foregroundStyle(.secondary).font(.caption)
                 Spacer()
                 Picker("",selection:$minutes){
-                    Text("15 分钟").tag(15);Text("1 小时").tag(60);Text("24 小时").tag(1440)
+                    monitorText("15 分钟").tag(15);monitorText("1 小时").tag(60);monitorText("24 小时").tag(1440)
                 }.labelsHidden().pickerStyle(.segmented).frame(width:232)
             }
             HStack(spacing:14){Trend(data:samples,cpu:true);Trend(data:samples,cpu:false)}
             HStack(spacing:24){
                 ForEach(0..<3,id:\.self){i in
                     Button {tab=i} label:{
-                        Text(["设备概况","常用驱动","事件告警"][i]).font(.system(size:14,weight:.semibold)).foregroundColor(tab==i ? jade:ink.opacity(0.65)).padding(.vertical,8)
+                        monitorText(["设备概况","常用驱动","事件告警"][i]).font(.system(size:14,weight:.semibold)).foregroundColor(tab==i ? jade:ink.opacity(0.65)).padding(.vertical,8)
                             .overlay(alignment:.bottom){if tab==i{Capsule().fill(jade).frame(height:3)}}
                     }
                 }
@@ -448,9 +466,9 @@ struct MonitorView:View {
                 if warnings>0 {Text("\(warnings)").foregroundColor(.orange)}
                 Spacer()
                 CopyInfo(name:"当前页",text:pageText,label:"复制本页").id(tab)
-                Button {insert(pageText)} label:{Label("带入问诊",systemImage:"text.bubble").foregroundColor(jade)}
-                    .disabled(pageText.isEmpty).help("将当前页追加到问诊草稿，不自动发送")
-                if tab != 2 {Button {m.refresh()} label:{Label("刷新配置",systemImage:"arrow.clockwise").foregroundColor(jade)}}
+                Button {insert(pageText)} label:{Label {monitorText("带入问诊")} icon:{Image(systemName:"text.bubble")}.foregroundColor(jade)}
+                    .disabled(pageText.isEmpty).help(L10n.text("将当前页追加到问诊草稿，不自动发送"))
+                if tab != 2 {Button {m.refresh()} label:{Label {monitorText("刷新配置")} icon:{Image(systemName:"arrow.clockwise")}.foregroundColor(jade)}}
             }.buttonStyle(.plain)
             ScrollView {
                 Group {

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>0.6.58</Version>
+    <AssemblyName>TiDoctor</AssemblyName>
+    <StartupObject>TiDoctor.Program</StartupObject>
+    <RootNamespace>TiDoctor</RootNamespace>
+    <Edition Condition="'$(Edition)' == ''">Community</Edition>
+    <DefineConstants Condition="'$(Edition)' == 'Standard'">$(DefineConstants);STANDARD_EDITION</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="RelayUrl" Value="$(RelayUrl)" />
+  </ItemGroup>
+</Project>

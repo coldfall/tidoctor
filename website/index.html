@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f7f6ef">
-<meta name="description" content="钛医院是一款面向 Mac 的 AI 电脑管家，提供电脑问诊、系统监控和受控维护。">
+<meta name="description" content="钛医院是一款面向 macOS 和 Windows 的 AI 电脑管家，提供电脑问诊、系统监控和受控维护。">
 <link rel="icon" href="assets/icon.webp" type="image/webp">
-<title>钛医院 · Mac AI 电脑管家</title>
+<title>钛医院 · AI 电脑管家</title>
 <style>
 :root{--ink:#153d36;--muted:#52665e;--green:#007b6b;--paper:#f7f6ef;--line:#d8dfd3;--white:#fffef9}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}a{color:inherit;text-decoration:none}a:focus-visible{outline:3px solid var(--green);outline-offset:5px}.wrap{width:min(1120px,calc(100% - 64px));margin:auto}
@@ -14,21 +14,22 @@ header{border-bottom:1px solid var(--line)}.nav{height:76px;display:flex;align-i
 .hero{display:grid;grid-template-columns:1.03fr 1fr;align-items:center;gap:26px;padding:64px 0 68px;min-height:490px}.eyebrow{display:flex;align-items:center;gap:9px;color:var(--green);font-size:13px;font-weight:700;letter-spacing:2px}.eyebrow:before{content:"";width:27px;height:2px;background:var(--green)}h1{font-family:"Songti SC",STSong,"Noto Serif CJK SC",serif;font-size:clamp(42px,5.4vw,76px);line-height:1.19;letter-spacing:-2px;margin:21px 0 20px;font-weight:800}h1 em{font-style:normal;color:var(--green)}.intro{font-size:18px;line-height:1.85;color:var(--muted);max-width:470px;margin:0}.actions{display:flex;align-items:center;gap:20px;margin-top:28px}.button{background:var(--green);color:white;border-radius:10px;padding:13px 21px;font-size:15px;font-weight:700;display:inline-flex;align-items:center;gap:12px;box-shadow:0 3px 0 #005749}.button:hover{background:#006657}.small{font-size:13px;color:var(--muted)}.art{position:relative;aspect-ratio:1.16;display:grid;place-items:center;overflow:hidden;border-radius:28px;background:radial-gradient(ellipse at 50% 45%,#e1eee1 0%,#e8f0e4 52%,#eef1e5 100%);border:1px solid #d2dfcd}.rings{position:absolute;width:76%;aspect-ratio:1;border:1px solid #b3cdb9;border-radius:50%;box-shadow:0 0 0 22px #dce9da70,0 0 0 23px #b9d0bb,0 0 0 45px #dce9da40,0 0 0 46px #c9dac7}.rings:after{content:"";position:absolute;inset:13%;border:1px dashed #a8c6b1;border-radius:50%}.doctor{position:absolute;width:76%;height:auto;bottom:4%;left:11%;filter:drop-shadow(0 10px 9px #274b3523)}.artlabel{position:absolute;bottom:15px;right:17px;color:#52725b;font-size:10px;letter-spacing:2px;font-weight:700}.pulse{position:absolute;top:16px;left:18px;color:#57906f;width:47px;height:22px}.dot{position:absolute;width:8px;height:8px;border-radius:50%;background:#71a68a;top:23%;right:15%}
 .features{border-top:1px solid var(--line);padding:36px 0 48px}.sectionhead{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:22px}h2{font-family:"Songti SC",STSong,serif;font-size:31px;margin:0;letter-spacing:1px}.sectionhead span{font-size:12px;color:var(--muted);letter-spacing:2px}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{background:var(--white);border:1px solid var(--line);border-radius:16px;padding:22px 22px 24px}.icon{width:41px;height:41px;border-radius:12px;background:#e2eee3;display:grid;place-items:center;color:var(--green);margin-bottom:17px}.icon svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.card h3{font-size:19px;margin:0 0 7px}.card p{font-size:14px;line-height:1.75;color:var(--muted);margin:0}.safety{display:flex;gap:18px;align-items:center;border:1px solid #c7dacb;background:#eaf1e7;border-radius:15px;padding:19px 22px;margin-bottom:42px}.safety .icon{margin:0;flex:none;background:#d5e6d7}.safety h3{font-size:17px;margin:0 0 4px}.safety p{font-size:14px;line-height:1.65;color:var(--muted);margin:0}footer{border-top:1px solid var(--line);color:var(--muted);font-size:13px}.foot{min-height:70px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 @media(max-width:760px){.wrap{width:calc(100% - 36px)}.nav{height:62px}.brand{font-size:21px}.brand img{width:32px;height:32px}.links{gap:12px}.platform{display:none}.hero{grid-template-columns:1fr;padding:36px 0;gap:26px;min-height:0}h1{font-size:clamp(39px,9vw,60px);margin:15px 0}.intro{font-size:16px}.art{aspect-ratio:1.35}.doctor{width:65%;left:17.5%;bottom:2%}.features{padding:28px 0}.cards{grid-template-columns:1fr;gap:10px}.card{padding:16px;display:grid;grid-template-columns:42px 1fr;column-gap:14px}.card .icon{grid-row:span 2;margin:0}.card h3{margin:0}.sectionhead span{display:none}.foot{flex-wrap:wrap;padding:18px 0}.safety{margin-bottom:26px}}
+.downloads{border-top:1px solid var(--line);padding:36px 0 42px}.downloads .cards{grid-template-columns:repeat(2,1fr)}.download-link{display:inline-flex;margin-top:14px;color:var(--green);font-weight:700}.download-link[aria-disabled=true]{color:var(--muted);cursor:default}.downloads .card p{min-height:0}@media(max-width:760px){.downloads .cards{grid-template-columns:1fr}.downloads .card{display:block}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
 <header><div class="wrap nav">
 <a class="brand" href="#top"><img src="assets/icon.webp" alt="">钛医院</a>
-<nav class="links" aria-label="主导航"><a href="#features">产品功能</a><a href="#safety">安全机制</a><span class="platform">macOS</span></nav>
+<nav class="links" aria-label="主导航"><a href="#features">产品功能</a><a href="#safety">安全机制</a><a href="#downloads">下载</a><span class="platform">macOS / Windows</span></nav>
 </div></header>
 <main class="wrap" id="top">
 <section class="hero">
 <div>
-<div class="eyebrow">MAC AI 电脑管家</div>
+<div class="eyebrow">AI 电脑管家</div>
 <h1>电脑有疑问，<br>找<em>钛医院</em>把脉。</h1>
 <p class="intro">用自然语言描述电脑遇到的问题。钛医院结合本机检测与 AI 问诊，帮你了解系统状态，找到维护方向。</p>
-<div class="actions"><a class="button" href="#features">了解产品功能 <span aria-hidden="true">↓</span></a><span class="small">macOS 版本开发中</span></div>
+<div class="actions"><a class="button" href="#features">了解产品功能 <span aria-hidden="true">↓</span></a><a class="small" href="#downloads">查看版本与下载</a></div>
 </div>
 <div class="art" aria-label="钛医院电脑问诊主题插画">
 <div class="rings" aria-hidden="true"></div>
@@ -47,7 +48,31 @@ header{border-bottom:1px solid var(--line)}.nav{height:76px;display:flex;align-i
 </div>
 </section>
 <section class="safety" id="safety"><div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg></div><div><h3>安全模式，默认只读</h3><p>日常检查不修改或删除文件。需要执行维护操作时，先核对具体目标并确认。</p></div></section>
+<section class="downloads" id="downloads">
+<div class="sectionhead"><h2>版本与下载</h2><span>DOWNLOADS</span></div>
+<div class="cards">
+<article class="card"><h3>标准版</h3><p>通过官方模型服务问诊，无需自行填写 API Key。</p>
+<a class="download-link" data-release="standardMac" aria-disabled="true">macOS · 即将提供</a><br>
+<a class="download-link" data-release="standardWindows" aria-disabled="true">Windows · 即将提供</a></article>
+<article class="card"><h3>社区版</h3><p>使用自己的百炼 API Key，在应用设置中填写。</p>
+<a class="download-link" data-release="communityMac" aria-disabled="true">macOS · 即将提供</a><br>
+<a class="download-link" data-release="communityWindows" aria-disabled="true">Windows · 即将提供</a></article>
+</div>
+</section>
+<script>
+fetch("releases.json").then(r => r.ok ? r.json() : {}).then(releases => {
+  document.querySelectorAll("[data-release]").forEach(link => {
+    const value = releases[link.dataset.release];
+    if (typeof value !== "string" || !value) return;
+    const url = new URL(value, location.href);
+    if (url.protocol !== "https:") return;
+    link.href = url.href;
+    link.removeAttribute("aria-disabled");
+    link.textContent = (link.dataset.release.endsWith("Mac") ? "macOS" : "Windows") + " · 下载";
+  });
+}).catch(() => {});
+</script>
 </main>
-<footer><div class="wrap foot"><span>© 2026 钛医院 TiDoctor</span><span>Mac AI 电脑管家</span></div></footer>
+<footer><div class="wrap foot"><span>© 2026 钛医院 TiDoctor</span><span>AI 电脑管家</span></div></footer>
 </body>
 </html>

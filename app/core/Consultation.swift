@@ -19,10 +19,10 @@ struct Record: Identifiable, Codable {
     var pulseReport:PulseReport?
     var diskScanCompleted:Bool?
     var displayDiagnosis:String? {
-        guard let diagnosis else{return nil}
-        let clean=diagnosis.replacingOccurrences(of:#" · 用量 [0-9]+ Token(?=\s|$)"#,with:"",options:.regularExpression)
+        let clean=(diagnosis ?? "").replacingOccurrences(of:#" · 用量 [0-9]+ Token(?=\s|$)"#,with:"",options:.regularExpression)
             .replacingOccurrences(of:#"(?m)^用量 [0-9]+ Token\s*$"#,with:"",options:.regularExpression)
             .trimmingCharacters(in:.whitespacesAndNewlines)
+        if clean.isEmpty,provider != nil,let evidence,!evidence.isEmpty {return "本轮已完成本机检查。"}
         return clean.isEmpty ? nil:clean
     }
     var startupExecutionOffered: Bool?

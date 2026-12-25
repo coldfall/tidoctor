@@ -179,3 +179,31 @@ vite.config.ts.timestamp-*
 # Local computer archives and exported backups
 *.sqlite
 *.sqlite-*
+
+# Distribution artifacts and Windows build intermediates
+/dist/
+**/bin/
+**/obj/
+/windows/installer/Output/
+
+!/app/designs/TiDoctor.icns
+!/app/designs/MenuTemplate.png
+!/app/designs/MenuTemplate@2x.png
+
+# Local development builds
+/TiDoctor-v0.6.059/
+/dev-builds/
+/TiDoctor-v0.6.060/
+/TiDoctor-v0.6.061/
+/TiDoctor-v0.6.062/
+/TiDoctor-v0.6.063/
+/TiDoctor-v0.6.064/
+/TiDoctor-v0.6.065/
+/TiDoctor-v0.6.066/
+/TiDoctor-v0.6.067/
+/TiDoctor-v0.6.068/
+/TiDoctor-v0.6.069/
+
+# Versioned local Mac builds
+/TiDoctor-v*/
+/app/TiDoctor-v*/
