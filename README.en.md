@@ -24,7 +24,7 @@ The Windows project includes a basic WPF client, a subset of read-only consultat
 
 ## Installation and setup
 
-Distribution packages are intended for GitHub Releases. Check each release for available versions.
+Distribution packages are provided through GitHub Releases. Check each release for available versions.
 
 - **macOS** — Requires macOS 14 or later. The universal build supports Intel and Apple silicon. Open the DMG and drag TiDoctor to Applications. Local builds use an ad hoc signature and have not completed Developer ID signing or Apple notarization. macOS may show a security warning on first launch.
 - **Windows** — Use the x64 installer. The installer is a test build and may trigger Windows security warnings. Verify its origin before installing.
@@ -44,7 +44,7 @@ For the Community edition, configure a model endpoint compatible with OpenAI Cha
 | Area | Status |
 | --- | --- |
 | macOS client | v0.7.020 Intel development build compiled. UI and system authorization still require on-device validation |
-| macOS installer | Latest universal DMG is v0.7.019 with a drag-to-Applications layout |
+| macOS installer | v0.7.020 universal DMG built and image-verified with a drag-to-Applications layout |
 | Windows client | v0.7.018 x64 test installer cross-compiled. Feature porting continues |
 | Playbook updates | Placeholder UI exists. Independent updates are planned |
 | Formal distribution | Production signing, notarization and cross-platform installation validation remain pending |
