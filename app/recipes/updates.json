@@ -1,6 +1,6 @@
 {
   "id": "updates",
-  "version": 1,
+  "version": 2,
   "name": "系统更新",
   "englishName": "System updates",
   "summary": "查询 macOS 可用更新。",
@@ -14,5 +14,5 @@
   "tools": [
     "update_status"
   ],
-  "guidance": "仅查询更新列表，不安装更新。查询失败时说明可能的网络或系统限制。"
+  "guidance": "检查可用更新。用户遇到更新失败时，可使用本轮「查看维护操作」检查磁盘空间、网络和近期错误线索，重试查询或打开系统更新设置。不要宣称已修复或安装更新。"
 }

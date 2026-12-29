@@ -1,6 +1,6 @@
 {
   "id": "processes",
-  "version": 1,
+  "version": 2,
   "name": "异常进程",
   "englishName": "Process usage",
   "summary": "排查 CPU 和内存占用较高的进程。",
@@ -17,5 +17,5 @@
     "process_list",
     "system_status"
   ],
-  "guidance": "进程名称和单次采样不能证明异常。不要声称已终止进程。"
+  "guidance": "根据进程资源占用提供线索。用户需要退出应用时，可在本轮「查看维护操作」选择应用并确认正常退出。单次采样不能证明异常，不强制结束进程。"
 }

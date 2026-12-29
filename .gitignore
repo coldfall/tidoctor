@@ -207,3 +207,6 @@ vite.config.ts.timestamp-*
 # Versioned local Mac builds
 /TiDoctor-v*/
 /app/TiDoctor-v*/
+
+# Feedback QR image bundled by both clients
+!/app/designs/feedback-wechat.png

@@ -9,9 +9,10 @@ fi
 out="${TIDOCTOR_OUTPUT:-$root/dist/macos}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
+version="$(sed -nE 's/.*<key>CFBundleShortVersionString<\/key><string>([^<]+)<\/string>.*/\1/p' "$root/app/native/build.sh")"
+[[ -n "$version" ]] || { echo "Cannot read app version" >&2; exit 1; }
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-export TIDOCTOR_ICON_SOURCE="$root/app/designs/TiDoctor.icns" TARGET="$stage/钛医院.app" TIDOCTOR_EDITION="$edition" TIDOCTOR_ARCH="${TIDOCTOR_ARCH:-x86_64}" TIDOCTOR_KEEP_VERSIONS=1
+export TIDOCTOR_ICON_SOURCE="$root/app/designs/TiDoctor.icns" TARGET="$stage/钛医院.app" TIDOCTOR_EDITION="$edition" TIDOCTOR_ARCH="${TIDOCTOR_ARCH:-universal}" TIDOCTOR_KEEP_VERSIONS=1
 bash "$root/app/native/build.sh"
-ln -s /Applications "$stage/Applications"
-hdiutil create -volname "钛医院 $edition" -srcfolder "$stage" -ov -format UDZO "$out/TiDoctor-0.6.077-macOS-$edition.dmg"
+"$root/packaging/create-macos-dmg.sh" "$stage/钛医院.app" "$out/TiDoctor-$version-macOS-$edition.dmg" "钛医院 $edition"

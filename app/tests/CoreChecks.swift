@@ -40,6 +40,22 @@ private final class FakeModel:ConsultationModel {
 
 @main struct CoreChecks {
     static func main() async throws {
+        let printerReport=PrinterStatusParser.parse("""
+        打印机HP_Test现在正在打印HP_Test-55，启用时间始于Tue Dec 29
+            正在查找打印机。
+            描述：HP Laser
+            警报：offline-report connecting-to-device
+        打印机Fax已停用，时间始于Tue Dec 29
+            描述：Fax
+            警报：paused
+        """)
+        precondition(printerReport.count==2)
+        precondition(printerReport[0].state == .offline && printerReport[0].reasons.contains("connecting-to-device"))
+        precondition(printerReport[1].state == .paused)
+        let idlePrinter=PrinterStatusParser.parse("printer Office is idle. enabled since today\n    Alerts: none")
+        precondition(idlePrinter.first?.state == .idle)
+        let jobs=PrintQueueParser.jobs("Office-12 alice 1024 Tue\nOffice-13 bob 512 Tue\n--bad-14 alice 1 Tue",owner:"alice")
+        precondition(jobs.count==1 && jobs[0].id=="Office-12" && jobs[0].owner=="alice")
         precondition(ComputerScope.route("今天晚天气怎样",attached:false,previous:nil,cloud:true) == .denied)
         precondition(ComputerScope.route("明天会下雨吗",attached:false,previous:.scan,cloud:true) == .denied)
         precondition(ComputerScope.route("介绍一下足球比赛",attached:false,previous:nil,cloud:true) == .denied)

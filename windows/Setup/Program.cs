@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Compression;
 using System.Diagnostics;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
@@ -9,6 +10,8 @@ namespace TiDoctorSetup;
 
 internal static class Setup
 {
+    public static string ReleaseVersion => typeof(Setup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .FirstOrDefault(item => item.Key == "TiDoctorReleaseVersion")?.Value ?? "unknown";
 #if STANDARD_EDITION
     public const string Edition="Standard";
 #else
@@ -45,7 +48,7 @@ internal static class Setup
         File.Copy(self,Path.Combine(Folder,"Uninstall.exe"),true);
         using(var key=Registry.CurrentUser.CreateSubKey(RegistryPath)) {
             key.SetValue("DisplayName","钛医院 "+Edition);
-            key.SetValue("DisplayVersion","0.6.58");
+            key.SetValue("DisplayVersion",ReleaseVersion);
             key.SetValue("InstallLocation",Folder);
             key.SetValue("UninstallString", '"'+Path.Combine(Folder,"Uninstall.exe")+'"'+ " --uninstall");
         }

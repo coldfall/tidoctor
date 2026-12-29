@@ -28,13 +28,14 @@ struct Record: Identifiable, Codable {
         return clean.isEmpty ? nil:clean
     }
     var startupExecutionOffered: Bool?
+    var enableSelfLoginOffered: Bool?
     var suggestsLoginSettings: Bool {
         let answer = (result + " " + (diagnosis ?? "")).lowercased()
         let settings = ["系统设置", "system settings", "system preferences"]
         let startup = ["登录项", "登陆项", "启动项", "自启", "开机启动", "登录启动", "login items"]
         return settings.contains(where:answer.contains) && startup.contains(where:answer.contains)
     }
-    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence,diagnosis,pulseReport,diskScanCompleted,startupExecutionOffered,recipe,recipeExecuted}
+    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence,diagnosis,pulseReport,diskScanCompleted,startupExecutionOffered,enableSelfLoginOffered,recipe,recipeExecuted}
 }
 
 struct Consultation:Identifiable {

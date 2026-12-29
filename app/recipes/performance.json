@@ -1,6 +1,6 @@
 {
   "id": "performance",
-  "version": 1,
+  "version": 2,
   "name": "电脑卡顿",
   "englishName": "Computer slow",
   "summary": "检查 CPU、内存和进程资源占用。",
@@ -19,5 +19,5 @@
     "process_list",
     "memory_pressure"
   ],
-  "guidance": "先检查系统指标、进程和内存压力。单次采样只能提供线索，结合历史数据判断持续性。"
+  "guidance": "结合系统负载、进程和内存分析。需要退出用户应用时，可使用本轮「查看维护操作」选择并确认正常退出。单次采样只能提供线索。"
 }

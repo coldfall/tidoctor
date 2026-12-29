@@ -26,7 +26,7 @@ struct Preferences:View {
     @State private var checking=false
     @State private var result=""
     @State private var notes=false
-    @State private var recipes=false
+    @State private var feedback=false
     let build=Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
     var feed:URL? {
         guard let text=Bundle.main.infoDictionary?["TaiUpdateFeed"] as? String,
@@ -68,6 +68,24 @@ struct Preferences:View {
                     Text(verbatim: "\(L10n.text(Distribution.isStandard ? "标准版" : "社区版"))  ·  \(AppVersion.display)").foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button {feedback=true} label: {
+                    Label {Text(verbatim:L10n.text("钛医院反馈"))} icon: {Image(systemName:"bubble.left.and.bubble.right")}
+                }
+                .sheet(isPresented:$feedback) {
+                    VStack(spacing:16) {
+                        Text(verbatim:L10n.text("钛医院反馈")).font(.title2.bold())
+                        if let url=Bundle.main.url(forResource:"feedback-wechat",withExtension:"png"),
+                           let image=NSImage(contentsOf:url) {
+                            Image(nsImage:image).resizable().interpolation(.none).scaledToFit()
+                                .frame(width:260,height:260).padding(12).background(.white)
+                                .accessibilityLabel(L10n.text("个人微信二维码"))
+                        }
+                        Text(verbatim:L10n.text("扫描二维码添加我的微信，我会邀请您加入反馈群。"))
+                            .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                        Button {feedback=false} label: {Text(verbatim:L10n.text("完成"))}
+                            .keyboardShortcut(.defaultAction)
+                    }.padding(24).frame(width:350)
+                }
             }.padding(24)
             Divider()
                 VStack(alignment:.leading,spacing:18){
@@ -103,7 +121,7 @@ struct Preferences:View {
                     HStack {
                         Label("验方",systemImage:"list.bullet.rectangle").font(.headline)
                         Spacer()
-                        Button("管理验方…"){recipes=true}
+                        RecipeUpdateButton(language:AppLanguage(rawValue:languageCode) ?? .system)
                     }
                     Divider()
                     HStack{
@@ -124,7 +142,6 @@ struct Preferences:View {
            .overlay(RoundedRectangle(cornerRadius:16).stroke(jade.opacity(0.15)))
            .padding(28).frame(maxWidth:.infinity)
         }
-         .sheet(isPresented:$recipes){RecipeManager()}
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in status=SMAppService.mainApp.status}
          .onReceive(NotificationCenter.default.publisher(for:NSWindow.didBecomeKeyNotification)){_ in status=SMAppService.mainApp.status}
     }

@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
 extension RecipeStore {
     static func usesEnglish(_ language:AppLanguage) -> Bool {
@@ -18,59 +17,19 @@ extension RecipeStore {
     }
 }
 
-struct RecipeManager:View {
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage(AppLanguage.preferenceKey) private var languageCode=AppLanguage.system.rawValue
-    @State private var recipes=RecipeStore.all()
-    @State private var disabled=RecipeStore.disabled
-    @State private var message=""
-    private var language:AppLanguage {AppLanguage(rawValue:languageCode) ?? .system}
+struct RecipeUpdateButton:View {
+    let language:AppLanguage
+    @State private var showingNotice=false
     private func label(_ key:String)->String {L10n.text(key,language:language)}
-    private func importRecipe() {
-        let panel=NSOpenPanel()
-        panel.allowedContentTypes=[.json]
-        panel.canChooseDirectories=false
-        panel.allowsMultipleSelection=false
-        guard panel.runModal() == .OK,let url=panel.url else{return}
-        do {
-            let values=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey])
-            guard values.isRegularFile == true,(values.fileSize ?? 65537)<=65536 else {throw CocoaError(.fileReadTooLarge)}
-            let recipe=try RecipeStore.install(Data(contentsOf:url))
-            recipes=RecipeStore.all()
-            message=label("已导入验方")+" · "+RecipeStore.title(recipe,language:language)
-        } catch {
-            message=label("导入失败，请检查 JSON 格式、工具名称和版本号。")
-        }
-    }
     var body:some View {
-        VStack(alignment:.leading,spacing:16) {
-            HStack {
-                Label(label("验方管理"),systemImage:"list.bullet.rectangle").font(.title2.bold())
-                Spacer()
-                Button(label("完成")){dismiss()}.keyboardShortcut(.defaultAction)
-            }
-            Text(label("验方使用已注册的只读诊断工具。可导入更高版本的 JSON 文件独立更新。"))
-                .font(.callout).foregroundStyle(.secondary)
-            List(recipes) { recipe in
-                HStack(alignment:.top,spacing:12) {
-                    VStack(alignment:.leading,spacing:5) {
-                        Text(RecipeStore.title(recipe,language:language)).font(.headline)
-                        Text(RecipeStore.summary(recipe,language:language)).font(.callout).foregroundStyle(.secondary)
-                        Text("/"+recipe.id+" · v"+String(recipe.version)).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle(label("启用"),isOn:Binding(get:{!disabled.contains(recipe.id)},set:{ enabled in
-                        RecipeStore.setEnabled(recipe.id,enabled)
-                        disabled=RecipeStore.disabled
-                    })).labelsHidden().toggleStyle(.switch)
-                }.padding(.vertical,5)
-            }.frame(minHeight:260)
-            HStack {
-                Button(label("导入或更新验方…"),action:importRecipe)
-                Spacer()
-                if !message.isEmpty {Text(message).font(.caption).foregroundStyle(.secondary)}
-            }
-        }.padding(24).frame(width:560,height:460)
+        Button {showingNotice=true} label:{
+            Label {Text(label("更新验方"))} icon:{Image(systemName:"arrow.triangle.2.circlepath")}
+        }
+        .alert(label("更新验方"),isPresented:$showingNotice) {
+            Button(label("确定"),role:.cancel) {}
+        } message: {
+            Text(label("功能还在开发中"))
+        }
     }
 }
 
@@ -81,7 +40,6 @@ struct RecipeLibraryView:View {
     @State private var recipes=RecipeStore.all()
     @State private var disabled=RecipeStore.disabled
     @State private var detail:DiagnosticRecipe?
-    @State private var managing=false
     private func label(_ key:String)->String {L10n.text(key,language:language)}
     private var filtered:[DiagnosticRecipe] {
         let q=query.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -99,7 +57,7 @@ struct RecipeLibraryView:View {
                     Text(label("选择验方，带入问诊输入框进行检查。")).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button {managing=true} label:{Label {Text(label("管理验方…"))} icon:{Image(systemName:"slider.horizontal.3")}}
+                RecipeUpdateButton(language:language)
             }
             HStack {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
@@ -149,9 +107,6 @@ struct RecipeLibraryView:View {
                     onUse(recipe)
                 }
             }
-            .sheet(isPresented:$managing,onDismiss:{
-                recipes=RecipeStore.all();disabled=RecipeStore.disabled
-            }){RecipeManager()}
     }
 }
 
@@ -251,7 +206,7 @@ struct RecipeSlashMenu:View {
                             }
                         }.padding(6)
                     }
-                    .frame(height:min(CGFloat(matches.count)*38+12,expanded ? 416:164))
+                    .frame(height:min(CGFloat(matches.count)*38+12,expanded ? 468:316))
                     .onChange(of:s.slashSelection) {_,index in
                         if matches.indices.contains(index) {proxy.scrollTo(matches[index].id,anchor:.center)}
                     }

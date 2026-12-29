@@ -1,10 +1,10 @@
 {
   "id": "printers",
-  "version": 1,
+  "version": 3,
   "name": "打印机故障",
   "englishName": "Printer problems",
-  "summary": "检查打印机状态与队列任务数量。",
-  "englishSummary": "Inspect printer state and queue length.",
+  "summary": "检查打印机脱机警报、连接状态和队列任务。",
+  "englishSummary": "Inspect printer connection alerts and queued jobs.",
   "keywords": [
     "打印机",
     "打印队列",
@@ -14,5 +14,5 @@
   "tools": [
     "printer_status"
   ],
-  "guidance": "检查队列与打印机状态。未取消任务或重启服务，无法从队列推断物理设备状态。"
+  "guidance": "优先依据系统警报码回答。offline-report 表示系统报告脱机，connecting-to-device 表示正在连接。两者同时出现时明确报告脱机并正在尝试连接。队列空闲或打印中不能证明设备在线。缺少警报码时说明连接状态未确认。用户需要取消任务或重启打印服务时，提示使用本轮的「查看维护操作」。客户端仅允许取消当前用户任务，重启前须确认队列为空。"
 }

@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <TiDoctorReleaseVersion>0.7.018</TiDoctorReleaseVersion>
+    <Version>0.7.18</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="TiDoctorReleaseVersion" Value="$(TiDoctorReleaseVersion)" />
+  </ItemGroup>
+</Project>

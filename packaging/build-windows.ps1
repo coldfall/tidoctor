@@ -4,6 +4,9 @@ param(
 )
 $ErrorActionPreference="Stop"
 $root=Split-Path $PSScriptRoot -Parent
+[xml]$versionConfig=Get-Content (Join-Path $root "windows/Directory.Build.props")
+$version=$versionConfig.Project.PropertyGroup.TiDoctorReleaseVersion
+if (!$version) { throw "Cannot read release version" }
 if ($Edition -eq "Standard") {
   $uri=$null
   if (![Uri]::TryCreate($RelayUrl,[UriKind]::Absolute,[ref]$uri) -or $uri.Scheme -ne "https" -or $uri.UserInfo) {
@@ -19,4 +22,4 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 Compress-Archive -Path (Join-Path $publish "*") -DestinationPath $payload -Force
 dotnet publish (Join-Path $root "windows/Setup/Setup.csproj") -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true "-p:Edition=$Edition" "-p:Payload=$payload" -o $setup
 if ($LASTEXITCODE -ne 0) { throw "Setup publish failed" }
-Copy-Item (Join-Path $setup "TiDoctorSetup.exe") (Join-Path $root "dist/windows/TiDoctor-0.6.058-Windows-x64-$Edition.exe") -Force
+Copy-Item (Join-Path $setup "TiDoctorSetup.exe") (Join-Path $root "dist/windows/TiDoctor-$version-Windows-x64-$Edition.exe") -Force

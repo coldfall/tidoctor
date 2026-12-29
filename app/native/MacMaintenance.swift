@@ -2,6 +2,20 @@ import Foundation
 
 // Fixed, read-only system queries. Do not return account names, job owners or backup paths.
 enum MacMaintenance {
+    static func updateTroubleshooting()->String {
+        let free=(try? URL(fileURLWithPath:"/").resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        let network=MacPulse.command("/usr/sbin/scutil",["--nwi"],timeout:5) ?? ""
+        let logs=MacPulse.command("/usr/bin/log",["show","--last","10m","--style","compact","--predicate","process == \"softwareupdated\" AND messageType == error"],timeout:15)
+        var lines=["系统盘可用空间："+(free.map{ByteCountFormatter.string(fromByteCount:$0,countStyle:.file)} ?? "未能读取"),
+                   "系统网络路由："+(network.contains("Reachable") ? "可用" : "未确认")]
+        if let logs {
+            if logs.contains("NSURLErrorDomain") {lines.append("近期更新日志含网络错误线索，请检查网络和代理。")}
+            else if logs.contains("SUErrorDomain") {lines.append("近期更新日志含更新错误线索，请在系统更新设置中查看详情。")}
+            else {lines.append("未识别到可分类的近期更新错误。")}
+        } else {lines.append("近期更新日志未能读取。")}
+        lines.append("日志线索不能确认根因。安装或重启操作请在系统设置中确认。")
+        return lines.joined(separator:"\n")
+    }
     static func wifi()->DiagnosticResult {
         guard let ports=MacPulse.command("/usr/sbin/networksetup",["-listallhardwareports"],timeout:10) else {
             return DiagnosticResult(summary:"未能读取网络硬件端口。")
@@ -34,19 +48,17 @@ enum MacMaintenance {
         return DiagnosticResult(summary:"系统 VPN 连接 · 已连接 \(connected)，连接中 \(connecting)，已断开 \(disconnected)。\n未验证隧道实际连通性，部分第三方 VPN 不会出现在系统列表中。")
     }
     static func printers()->DiagnosticResult {
-        guard let raw=MacPulse.command("/usr/bin/lpstat",["-p"],timeout:10), !raw.isEmpty else {
+        guard let raw=MacPulse.command("/usr/bin/lpstat",["-l","-p"],timeout:10), !raw.isEmpty else {
             return DiagnosticResult(summary:"未读取到打印机状态。可能未配置打印机或打印服务不可用。")
         }
-        let printers=raw.split(separator:"\n").filter{$0.hasPrefix("printer ")}.map { line -> String in
-            let words=line.split(separator:" ")
-            guard words.count>=4 else{return "打印机状态未能解析"}
-            let state=String(words[2]).lowercased()
-            let title = state == "disabled" ? "已停用" : state == "is" && words.count > 3 ? (words[3].hasPrefix("idle") ? "空闲" : words[3].hasPrefix("printing") ? "打印中" : "状态未确认") : "状态未确认"
-            return String(words[1])+" · "+title
+        let printers=PrinterStatusParser.parse(raw).map { printer in
+            let reasons=printer.reasons.isEmpty ? "" : "（"+printer.reasons.joined(separator:", ")+"）"
+            return printer.name+" · "+printer.state.description+reasons
         }
         let jobs=MacPulse.command("/usr/bin/lpstat",["-o"],timeout:10)
         let count=jobs.map{$0.split(separator:"\n").filter{!$0.trimmingCharacters(in:.whitespaces).isEmpty}.count}
-        return DiagnosticResult(summary:printers.joined(separator:"\n")+"\n排队任务："+(count.map(String.init) ?? "未能读取")+"。未取消任务或重启服务。")
+        let status=printers.isEmpty ? "打印机状态未能解析" : printers.joined(separator:"\n")
+        return DiagnosticResult(summary:status+"\n排队任务："+(count.map(String.init) ?? "未能读取")+"。系统队列状态不能证明设备物理在线。未取消任务或重启服务。")
     }
 
     static func backup()->DiagnosticResult {

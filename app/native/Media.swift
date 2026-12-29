@@ -93,6 +93,11 @@ extension StateModel {
         } else {notice="剪贴板中没有可用的文字、图片或视频文件。"}
     }
     func submit(){
+        if draft.isEmpty,question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+           let recipe=retainedRecipe {
+            startCloud(recipe.name,route:.support,recipe:recipe)
+            return
+        }
         guard !draft.isEmpty || !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return}
         check(question)
     }

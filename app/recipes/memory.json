@@ -1,6 +1,6 @@
 {
   "id": "memory",
-  "version": 1,
+  "version": 2,
   "name": "内存压力",
   "englishName": "Memory pressure",
   "summary": "检查内存压力与交换空间。",
@@ -16,5 +16,5 @@
     "memory_pressure",
     "process_list"
   ],
-  "guidance": "结合内存压力和进程常驻内存分析，共享内存不能简单累加。"
+  "guidance": "结合内存压力和进程常驻内存分析，共享内存不能简单累加。需要退出用户应用时，可使用本轮「查看维护操作」选择并确认正常退出。"
 }

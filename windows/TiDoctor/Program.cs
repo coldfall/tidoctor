@@ -253,8 +253,8 @@ internal sealed class MainWindow : Window
     }
     void Settings()
     {
-        if(!Distribution.Standard) {ModelSettings.Show(this);RefreshModels();return;}
-        MessageBox.Show(this,"标准版使用官方模型服务，无需填写 API Key。","设置");
+        if(!Distribution.Standard) {FeedbackSettings.Show(this,()=>{ModelSettings.Show(this);RefreshModels();});return;}
+        FeedbackSettings.Show(this,()=>MessageBox.Show(this,"标准版使用官方模型服务，无需填写 API Key。","设置"));
     }
 }
 

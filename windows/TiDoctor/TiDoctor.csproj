@@ -6,7 +6,6 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.6.58</Version>
     <AssemblyName>TiDoctor</AssemblyName>
     <StartupObject>TiDoctor.Program</StartupObject>
     <RootNamespace>TiDoctor</RootNamespace>
@@ -14,6 +13,7 @@
     <DefineConstants Condition="'$(Edition)' == 'Standard'">$(DefineConstants);STANDARD_EDITION</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../app/designs/feedback-wechat.png" LogicalName="TiDoctor.feedback.png" />
     <AssemblyMetadata Include="RelayUrl" Value="$(RelayUrl)" />
   </ItemGroup>
 </Project>

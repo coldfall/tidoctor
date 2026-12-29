@@ -6,6 +6,17 @@ enum ComputerScope {
     case scan, disk, performance, startup, support, evidence, denied
     static let message="当前已关闭文本、图片和视频生成功能。"
 
+    // Registration is limited to this application. Other apps require their own settings.
+    static func requestsOwnLoginRegistration(_ input: String) -> Bool {
+        let q = input.lowercased().components(separatedBy: .whitespacesAndNewlines).joined()
+        let own = ["钛医院", "tidoctor", "本应用", "本程序", "这个应用", "自己"]
+        let login = ["开机启动", "开机自启", "登录启动", "登录时启动", "登录时打开", "登录项", "启动项", "自动启动", "启动自动运行", "自启动", "开机自动运行", "登录后运行", "launchatlogin", "loginitems", "startonlogin"]
+        let enable = ["帮我", "替我", "请你", "设置", "加入", "开启", "启用", "设为", "设成", "添加", "enable"]
+        let exclude = ["不要", "别", "不用", "关闭", "禁用", "取消", "移除", "关掉", "如何", "怎么", "为什么", "能否", "是否"]
+        return own.contains(where:q.contains) && login.contains(where:q.contains) &&
+            enable.contains(where:q.contains) && !exclude.contains(where:q.contains)
+    }
+
     static func requestsStartupExecution(_ input: String, previous: [Record]) -> Bool {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let stopWords = ["关掉", "关闭", "禁用", "取消", "移除", "去掉", "拿掉", "不让", "禁止", "关了", "不再"]

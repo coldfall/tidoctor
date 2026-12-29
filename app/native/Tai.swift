@@ -137,12 +137,24 @@ extension Tool {
         catch {historyError="清空失败，请检查存储权限。";return}
         scanTask?.cancel();scanTask=nil;cloudDeadline?.cancel();cloudDeadline=nil;scanning=nil;pulseWorker?.cancel();pulseWorker=nil;pulseReport=nil;pulseDone=false
         streamingAnswer = ""; streamingStatus = ""
-        media=[:];records=[];thread=[];execute=false;historyError=""
+        media=[:];records=[];thread=[];retainedRecipeID=nil;execute=false;historyError=""
     }
     @Published var records = [Consultation]()
     @Published var thread=[Record]()
     private(set) var media=[UUID:[Attachment]]()
     @Published var draft=[Attachment]()
+    @Published private(set) var retainedRecipeID:String?
+    var retainedRecipe:DiagnosticRecipe? {
+        RecipeStore.active().first{$0.id==retainedRecipeID}
+    }
+    func clearRetainedRecipe() {
+        let previous=retainedRecipeID
+        retainedRecipeID=nil
+        if let command=DiagnosticRecipe.command(question,in:RecipeStore.active()),
+           command.recipe?.id==previous,previous != nil {
+            question=command.question
+        }
+    }
     @Published var preview:Attachment?
     @Published var notice=""
     @Published var page=0
@@ -155,7 +167,7 @@ extension Tool {
     }
     func fresh(){
         guard !executionInProgress else { return }
-        navigate(.scan);thread=[];draft=[];notice="";page=0;batch=0;editor?.window?.makeFirstResponder(editor)
+        navigate(.scan);thread=[];draft=[];retainedRecipeID=nil;notice="";page=0;batch=0;editor?.window?.makeFirstResponder(editor)
     }
     @Published var slashSelection=0
     @Published var slashDismissed=false
@@ -178,7 +190,8 @@ extension Tool {
     @discardableResult func selectSlash(_ recipe:DiagnosticRecipe?=nil)->Bool {
         let matches=slashMatches
         guard let selected=recipe ?? (matches.indices.contains(slashSelection) ? matches[slashSelection] : matches.first) else{return false}
-        question="/"+selected.id+" "
+        retainedRecipeID=selected.id
+        question=""
         slashDismissed=false
         editor?.window?.makeFirstResponder(editor)
         if let editor {
@@ -211,8 +224,8 @@ extension Tool {
     func navigate(_ next:Tool) {
         tool = next; execute = false; question = ""
     }
-    func record(_ title:String,_ text:String,provider:String?=nil,startupExecutionOffered:Bool?=nil,diagnosis:String?=nil,recipe:DiagnosticRecipe?=nil) {
-        let r = Record(tool:tool,title:title,result:text,files:draft.map{$0.movie==nil ? .image:.movie},provider:provider,diagnosis:diagnosis,recipe:recipe.map(RecipeReference.init),startupExecutionOffered:startupExecutionOffered)
+    func record(_ title:String,_ text:String,provider:String?=nil,startupExecutionOffered:Bool?=nil,enableSelfLoginOffered:Bool?=nil,diagnosis:String?=nil,recipe:DiagnosticRecipe?=nil) {
+        let r = Record(tool:tool,title:title,result:text,files:draft.map{$0.movie==nil ? .image:.movie},provider:provider,diagnosis:diagnosis,recipe:recipe.map(RecipeReference.init),startupExecutionOffered:startupExecutionOffered,enableSelfLoginOffered:enableSelfLoginOffered)
         if !draft.isEmpty {media[r.id]=draft}
         draft=[];thread.append(r)
         let session=Consultation(first:thread.first ?? r,turns:thread)
@@ -223,6 +236,7 @@ extension Tool {
     func resume(_ session:Consultation) {
         guard !executionInProgress else { return }
         thread=session.turns
+        retainedRecipeID=thread.last?.recipe?.id
         tool=thread.last?.tool ?? .scan
         page=0;execute=false
     }
@@ -327,9 +341,10 @@ extension Tool {
     }
     func prepareRecipe(_ recipe:DiagnosticRecipe) {
         guard !executionInProgress else{return}
+        retainedRecipeID=recipe.id
         let existing=question.trimmingCharacters(in:.whitespacesAndNewlines)
         let body=DiagnosticRecipe.command(existing,in:RecipeStore.active())?.question ?? existing
-        question="/"+recipe.id+" "+body
+        question=body
         page=0;execute=false;notice=""
         DispatchQueue.main.async { [weak self] in
             guard let self else{return}
@@ -346,7 +361,7 @@ extension Tool {
             notice=""
             startCloud(title,route:.support,recipe:recipe)
         } else {
-            question += (question.isEmpty ? "" : " ")+"/"+recipe.id+" "
+            prepareRecipe(recipe)
         }
         editor?.window?.makeFirstResponder(editor)
     }
@@ -370,6 +385,12 @@ extension Tool {
                 guard !thread.isEmpty else {notice="已移除误贴附件，请说明要继续哪个问题。";return}
                 startCloud("刚才的附件贴错了，请忽略附件，继续处理上一轮问题。",route:.support)
             } else {notice="已移除误贴附件。"}
+            return
+        }
+        if draft.isEmpty, ComputerScope.requestsOwnLoginRegistration(q) {
+            guard scanning == nil else {notice="已有检查进行中，请稍后再试。";return}
+            question="";notice="";tool = .boot;execute=false
+            record(q,"可以为钛医院申请登录时自动启动。请点击下方按钮确认，随后由 macOS 处理登录项注册和所需授权。",enableSelfLoginOffered:true)
             return
         }
         if draft.isEmpty,let command=DiagnosticRecipe.command(q,in:RecipeStore.active()) {
@@ -444,7 +465,8 @@ extension Tool {
         case .denied:return
         }
         execute=false
-        let selectedRecipe=recipe ?? DiagnosticRecipe.match(q,in:RecipeStore.active())
+        if let recipe {retainedRecipeID=recipe.id}
+        let selectedRecipe=recipe ?? retainedRecipe ?? DiagnosticRecipe.match(q,in:RecipeStore.active())
         let prior=Array(thread.suffix(4))
         let attachments=draft
         streamingAnswer = ""
@@ -586,6 +608,33 @@ extension Tool {
             completeScan(id,partial + "已取消检查。未删除文件。")
         }
     }
+    func registerOwnLogin(for offerID: UUID) {
+        guard !executionInProgress, scanning == nil, draft.isEmpty,
+              thread.last?.id == offerID, thread.last?.enableSelfLoginOffered == true else {return}
+        executionInProgress=true;execute=true
+        defer {execute=false;executionInProgress=false}
+        let service=SMAppService.mainApp
+        let message:String
+        do {
+            if service.status != .enabled && service.status != .requiresApproval {
+                try service.register()
+            }
+            switch service.status {
+            case .enabled:
+                message="已将钛医院注册为登录时自动启动，并通过系统状态确认。"
+            case .requiresApproval:
+                message="已向 macOS 提交登录项注册。请在系统设置的登录项中允许钛医院；允许后返回查看状态。"
+                SMAppService.openSystemSettingsLoginItems()
+            default:
+                message="系统尚未确认钛医院登录项已启用。请在设置 → 登录时自动启动中检查状态。"
+            }
+        } catch {
+            message="未能注册登录项（\(error.localizedDescription)）。请确认从「应用程序」中的钛医院运行，再到设置检查登录项。"
+        }
+        tool = .boot
+        record("申请钛医院登录启动",message)
+    }
+
     func executeStartup(_ target: StartupTarget, for offerID: UUID,
                         operation: @escaping (StartupTarget) -> StartupExecutionResult = StartupExecution.disable) {
         guard !executionInProgress, scanning == nil, thread.last?.id == offerID,
@@ -645,6 +694,22 @@ extension Tool {
         scanTask=Task {
             let result=await worker.value
             completeScan(id,result.message)
+            execute=false
+            executionInProgress=false
+        }
+    }
+
+    func executeMaintenance(_ action:MaintenanceAction, for recordID:UUID) {
+        guard !executionInProgress,scanning==nil,thread.last?.id==recordID,draft.isEmpty else{return}
+        execute=true
+        executionInProgress=true
+        tool = .monitor
+        record(action.title,"正在核对目标并执行已确认的操作…")
+        guard let id=thread.last?.id else{execute=false;executionInProgress=false;return}
+        scanning=id
+        scanTask=Task {
+            let result=await MaintenanceActions.perform(action)
+            completeScan(id,result+"\n已恢复安全模式。")
             execute=false
             executionInProgress=false
         }
@@ -887,23 +952,20 @@ private struct LegacyPulseDetailsView:View {
     }
 }
 
-private struct ComposerHeightKey:PreferenceKey {
-    static var defaultValue:CGFloat=292
-    static func reduce(value:inout CGFloat,nextValue:()->CGFloat) {value=nextValue()}
-}
-
 struct MainView:View {
     @AppStorage(ModelStore.profilesKey) private var modelProfiles=""
     @AppStorage(ModelStore.selectionKey) private var selectedModel="default"
     @AppStorage(AppLanguage.preferenceKey) private var languageCode=AppLanguage.system.rawValue
     private var language:AppLanguage {AppLanguage(rawValue:languageCode) ?? .system}
-    @State private var composerHeight:CGFloat=292
     @ObservedObject var s:StateModel
     @State private var resetAlert=false
     @State private var expandedDiagnoses = Set<UUID>()
     @State private var expandedHistoryID: UUID?
     @State private var startupConfirmation: StartupConfirmation?
+    @State private var loginRegistrationOffer: UUID?
     @State private var repairConfirmation:RepairProposal?
+    @State private var maintenanceArea:MaintenanceArea?
+    @State private var maintenanceRecord:UUID?
     @State private var startupUnavailable = false
     let danger=Color(red:0.79,green:0.12,blue:0.15)
     init(s: StateModel, expandedHistoryID: UUID? = nil) {
@@ -1101,6 +1163,22 @@ struct MainView:View {
                                 Label("查看修复方案",systemImage:"wrench.and.screwdriver")
                             }.buttonStyle(.bordered).disabled(!s.draft.isEmpty)
                         }
+                        if !readOnly,r.recipeExecuted == true,s.thread.last?.id==r.id,
+                           s.scanning==nil,!s.executionInProgress,
+                           let area=MaintenanceArea.forRecipe(r.recipe?.id) {
+                            Button {
+                                maintenanceRecord=r.id
+                                maintenanceArea=area
+                            } label:{Label("查看维护操作",systemImage:"wrench.and.screwdriver")}
+                            .buttonStyle(.bordered).disabled(!s.draft.isEmpty)
+                        }
+                        if !readOnly && r.enableSelfLoginOffered == true && s.thread.last?.id == r.id {
+                            Button {
+                                loginRegistrationOffer=r.id
+                            } label: { Label("申请登录时自动启动",systemImage:"power") }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(s.scanning != nil || s.executionInProgress || !s.draft.isEmpty)
+                        }
                         if !readOnly && r.startupExecutionOffered == true && s.thread.last?.id == r.id {
                             Button("执行") {
                                 let options = StartupExecution.targets() ?? []
@@ -1136,16 +1214,16 @@ struct MainView:View {
             ScrollView {
                 VStack(spacing:0) {
                     ForEach(s.thread){r in turn(r).id(r.id)}
-                    Color.clear.frame(height:composerHeight+16).id("conversation-bottom")
+                    Color.clear.frame(height:20).id("conversation-bottom")
                 }.frame(maxWidth:904,alignment:.leading)
                     .frame(maxWidth:.infinity,alignment:.center)
                     .padding(.trailing,24).padding(.vertical,10)
-            }.onChange(of:composerHeight) { _,_ in
-                if !s.draft.isEmpty || !s.notice.isEmpty {proxy.scrollTo("conversation-bottom",anchor:.bottom)}
-            }.onChange(of:s.scanning){_,id in
-                if id==nil {proxy.scrollTo("conversation-bottom",anchor:.bottom)}
+            }.onChange(of:s.scanning){_,_ in
+                DispatchQueue.main.async {proxy.scrollTo("conversation-bottom",anchor:.bottom)}
             }.onChange(of:s.streamingAnswer) { _,_ in
-                if let id = s.scanning, s.thread.last?.id == id { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+                if let id=s.scanning,s.thread.last?.id==id {
+                    DispatchQueue.main.async {proxy.scrollTo("conversation-bottom",anchor:.bottom)}
+                }
             }.onChange(of:s.thread.last?.id,initial:true){_,id in
                 if id != nil {DispatchQueue.main.async{proxy.scrollTo("conversation-bottom",anchor:.bottom)}}
             }
@@ -1153,6 +1231,17 @@ struct MainView:View {
     }
     var composer:some View {
         VStack(alignment:.leading,spacing:10) {
+            if let recipe=s.retainedRecipe {
+                HStack(spacing:8) {
+                    Label(RecipeStore.title(recipe,language:language),systemImage:"list.bullet.rectangle")
+                        .font(.callout.weight(.medium)).foregroundStyle(jade)
+                    Button {s.clearRetainedRecipe()} label:{
+                        Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)
+                    }.buttonStyle(.plain).help(L10n.text("取消当前验方",language:language))
+                }
+                .padding(.horizontal,10).padding(.vertical,5)
+                .background(mist,in:Capsule())
+            }
             if !s.draft.isEmpty {
                 Attachments(s:s,files:s.draft,editable:true)
                 if s.draft.allSatisfy({$0.image != nil}) {
@@ -1221,10 +1310,10 @@ struct MainView:View {
             .shadow(color:jade.opacity(0.08),radius:10,y:4)
     }
     var home:some View {
-        ZStack(alignment:.bottom){
+        VStack(spacing:0){
             Group {
-                if s.thread.isEmpty {intro.padding(.bottom,composerHeight)}else{conversation}
-            }
+                if s.thread.isEmpty {intro}else{conversation}
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
             VStack(spacing:15){
                 shortcuts.disabled(s.executionInProgress)
                 if s.slashVisible && !s.executionInProgress {
@@ -1242,26 +1331,11 @@ struct MainView:View {
             }
             .animation(.easeOut(duration:0.18),value:s.slashVisible)
             .padding(.horizontal,38).padding(.bottom,22).frame(maxWidth:980)
-            .background {GeometryReader {geometry in
-                Color.clear.preference(key:ComposerHeightKey.self,value:geometry.size.height)
-            }}
             .frame(maxWidth:.infinity)
+            .fixedSize(horizontal:false,vertical:true)
             .background {
                 mist.ignoresSafeArea(edges:.bottom)
             }
-            .overlay(alignment:.top) {
-                LinearGradient(stops:[
-                    .init(color:mist.opacity(0),location:0),
-                    .init(color:mist.opacity(0.55),location:0.5),
-                    .init(color:mist,location:1)
-                ],startPoint:.top,endPoint:.bottom)
-                .frame(height:48)
-                .offset(y:-48)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-        }.onPreferenceChange(ComposerHeightKey.self) {height in
-            if height>0 {composerHeight=height}
         }
     }
     @State private var query=""
@@ -1344,6 +1418,11 @@ struct MainView:View {
         }.environment(\.locale,language.locale)
          .foregroundStyle(ink).tint(jade).preferredColorScheme(.light).ignoresSafeArea()
          .sheet(item:$s.preview){PreviewPane(item:$0)}
+         .sheet(item:$maintenanceArea) { area in
+             MaintenanceView(area:area) { action in
+                 if let id=maintenanceRecord {s.executeMaintenance(action,for:id)}
+             }
+         }
          .sheet(item:$repairConfirmation,onDismiss:{
              if !s.executionInProgress {s.execute=false}
          }) { proposal in
@@ -1353,6 +1432,18 @@ struct MainView:View {
                      repairConfirmation=nil
                      s.executeRepair(proposal)
                  })
+         }
+         .alert("将钛医院加入登录项？", isPresented: Binding(
+             get:{loginRegistrationOffer != nil},
+             set:{if !$0 {loginRegistrationOffer=nil}}
+         )) {
+             Button("确认并申请") {
+                 if let id=loginRegistrationOffer {s.registerOwnLogin(for:id)}
+                 loginRegistrationOffer=nil
+             }
+             Button("取消",role:.cancel){loginRegistrationOffer=nil}
+         } message: {
+             Text("钛医院将在您登录 macOS 后自动打开。系统可能要求您在登录项设置中允许。")
          }
          .sheet(item: $startupConfirmation) { proposal in
              StartupConfirmationView(proposal: proposal) { target in

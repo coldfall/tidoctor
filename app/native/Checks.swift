@@ -461,6 +461,14 @@ func verifySkills() throws {
 }
 
 @MainActor func verifyStartupExecution() async {
+    precondition(ComputerScope.requestsOwnLoginRegistration("帮我把 钛医院 设置为启动自动运行"))
+    precondition(ComputerScope.requestsOwnLoginRegistration("开启钛医院登录时自动启动"))
+    precondition(!ComputerScope.requestsOwnLoginRegistration("钛医院怎么设置开机启动"))
+    precondition(!ComputerScope.requestsOwnLoginRegistration("帮我关闭钛医院开机启动"))
+    precondition(!ComputerScope.requestsOwnLoginRegistration("帮我开启微信开机启动"))
+    let registrationState=StateModel()
+    registrationState.registerOwnLogin(for:UUID()) // Must reject an unapproved request.
+    precondition(!registrationState.execute && !registrationState.executionInProgress)
     print("Testing startup execution proposal"); fflush(stdout)
     let state = StateModel()
     print("State ready"); fflush(stdout)

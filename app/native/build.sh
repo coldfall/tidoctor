@@ -15,8 +15,8 @@ cat > "$base/Contents/Info.plist" <<'XML'
 <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
 <key>CFBundleExecutable</key><string>Tai</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>106</string>
-<key>CFBundleShortVersionString</key><string>0.7.011</string>
+<key>CFBundleVersion</key><string>115</string>
+<key>CFBundleShortVersionString</key><string>0.7.020</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleIconFile</key><string>TiDoctor.icns</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -39,7 +39,7 @@ compile() {
     local output="$1"
     shift
     local targetArgs=("$@")
-    swiftc "${targetArgs[@]}" ${overlay[@]+"${overlay[@]}"} -module-cache-path /private/tmp/tai-swift-cache -parse-as-library Tai.swift Localization.swift ReadableAnswer.swift RuntimeLog.swift Skills.swift RepairWorkflow.swift RecipeManager.swift StartupConfirmation.swift Media.swift Monitor.swift Settings.swift ../core/*.swift MacDiagnostics.swift MacMaintenance.swift MacHealth.swift MacPulse.swift Disk.swift History.swift Checks.swift ../skills/startup_items/*.swift ../skills/security_status/*.swift ../skills/app_uninstall/*.swift Edition.swift Qwen.swift QwenStream.swift -o "$output"
+    swiftc "${targetArgs[@]}" ${overlay[@]+"${overlay[@]}"} -module-cache-path /private/tmp/tai-swift-cache -parse-as-library Tai.swift Localization.swift ReadableAnswer.swift RuntimeLog.swift Skills.swift RepairWorkflow.swift MaintenanceActions.swift RecipeManager.swift StartupConfirmation.swift Media.swift Monitor.swift Settings.swift ../core/*.swift MacDiagnostics.swift MacMaintenance.swift MacHealth.swift MacPulse.swift Disk.swift History.swift Checks.swift ../skills/startup_items/*.swift ../skills/security_status/*.swift ../skills/app_uninstall/*.swift Edition.swift Qwen.swift QwenStream.swift -o "$output"
 }
 if [[ "${TIDOCTOR_ARCH:-native}" == universal ]]; then
     compile "$work/Tai-x86" -target x86_64-apple-macosx14.0
@@ -55,7 +55,7 @@ cp -R ../skills/. "$base/Contents/Resources/skills/"
 mkdir -p "$base/Contents/Resources/recipes"
 cp ../recipes/*.json "$base/Contents/Resources/recipes/"
 cp -R ../localization/*.lproj "$base/Contents/Resources/"
-cp ../designs/{logo,taiyi,gourd,MenuTemplate,MenuTemplate@2x}.png "$base/Contents/Resources/"
+cp ../designs/{logo,taiyi,gourd,MenuTemplate,MenuTemplate@2x,feedback-wechat}.png "$base/Contents/Resources/"
 if [[ -n "${TIDOCTOR_ICON_SOURCE:-}" ]]; then
     cp "$TIDOCTOR_ICON_SOURCE" "$base/Contents/Resources/TiDoctor.icns"
 else
