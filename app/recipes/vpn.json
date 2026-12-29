@@ -1,0 +1,19 @@
+{
+  "id": "vpn",
+  "version": 1,
+  "name": "VPN 排查",
+  "englishName": "VPN status",
+  "summary": "检查系统 VPN 连接状态。",
+  "englishSummary": "Inspect system VPN connection state.",
+  "keywords": [
+    "VPN故障",
+    "VPN连接",
+    "VPN状态",
+    "VPN断开",
+    "VPN status"
+  ],
+  "tools": [
+    "vpn_status"
+  ],
+  "guidance": "说明系统状态与检查限制，不修改配置，不将连接状态当作实际连通性证明。"
+}

@@ -1,0 +1,18 @@
+{
+  "id": "wifi",
+  "version": 1,
+  "name": "Wi-Fi 排查",
+  "englishName": "Wi-Fi status",
+  "summary": "检查 Wi-Fi 硬件电源状态。",
+  "englishSummary": "Inspect Wi-Fi hardware power state.",
+  "keywords": [
+    "Wi-Fi关闭",
+    "无线网卡",
+    "Wi-Fi状态",
+    "wifi status"
+  ],
+  "tools": [
+    "wifi_status"
+  ],
+  "guidance": "说明系统状态与检查限制，不修改配置，不将连接状态当作实际连通性证明。"
+}

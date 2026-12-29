@@ -1,0 +1,19 @@
+{
+  "id": "history",
+  "version": 1,
+  "name": "系统性能趋势",
+  "englishName": "System performance history",
+  "summary": "检查本机历史性能采样。",
+  "englishSummary": "Review locally recorded performance trends.",
+  "keywords": [
+    "性能趋势",
+    "历史性能",
+    "最近一周性能",
+    "performance history",
+    "performance trend"
+  ],
+  "tools": [
+    "daily_metrics"
+  ],
+  "guidance": "说明采样时间与缺失数据，区分历史趋势和当前状态。"
+}

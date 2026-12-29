@@ -62,3 +62,54 @@ enum SkillLibrary {
         try manager.moveItem(at: staging, to: directory.appendingPathComponent(id))
     }
 }
+
+enum RecipeStore {
+    static let disabledKey="TiDoctor.disabledRecipes"
+    static var directory:URL {
+        URL.applicationSupportDirectory.appendingPathComponent("TiDoctor/recipes",isDirectory:true)
+    }
+    static func decode(_ data:Data) throws -> DiagnosticRecipe {
+        guard data.count<=65536 else {throw CocoaError(.fileReadTooLarge)}
+        let recipe=try JSONDecoder().decode(DiagnosticRecipe.self,from:data)
+        guard recipe.valid else {throw CocoaError(.fileReadCorruptFile)}
+        return recipe
+    }
+    static func read(_ url:URL) -> DiagnosticRecipe? {
+        guard let size=try? url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey]),
+              size.isRegularFile == true,size.isSymbolicLink != true,(size.fileSize ?? 65537)<=65536,
+              let data=try? Data(contentsOf:url) else{return nil}
+        return try? decode(data)
+    }
+    static func all() -> [DiagnosticRecipe] {
+        let bundle=Bundle.main.resourceURL?.appendingPathComponent("recipes",isDirectory:true)
+        var recipes=[String:DiagnosticRecipe]()
+        for folder in [bundle,directory].compactMap({$0}) {
+            for url in (try? FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil)) ?? [] where url.pathExtension=="json" {
+                guard let recipe=read(url),url.deletingPathExtension().lastPathComponent==recipe.id else{continue}
+                if let old=recipes[recipe.id],old.version>=recipe.version {continue}
+                recipes[recipe.id]=recipe
+            }
+        }
+        return recipes.values.sorted{$0.id<$1.id}
+    }
+    static var disabled:Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey:disabledKey) ?? [])
+    }
+    static func setEnabled(_ id:String,_ enabled:Bool) {
+        var ids=disabled
+        if enabled {ids.remove(id)} else {ids.insert(id)}
+        UserDefaults.standard.set(ids.sorted(),forKey:disabledKey)
+    }
+    static func active() -> [DiagnosticRecipe] {all().filter{!disabled.contains($0.id)}}
+    static func install(_ data:Data) throws -> DiagnosticRecipe {
+        let recipe=try decode(data)
+        if let old=all().first(where:{$0.id==recipe.id}),recipe.version<=old.version {
+            throw NSError(domain:"TiDoctorRecipe",code:1,userInfo:[NSLocalizedDescriptionKey:"验方版本必须高于已安装版本。"])
+        }
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let encoder=JSONEncoder()
+        encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
+        try encoder.encode(recipe).write(to:directory.appendingPathComponent(recipe.id+".json"),options:.atomic)
+        return recipe
+    }
+}

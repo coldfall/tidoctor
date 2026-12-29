@@ -1,0 +1,20 @@
+{
+  "id": "memory",
+  "version": 1,
+  "name": "内存压力",
+  "englishName": "Memory pressure",
+  "summary": "检查内存压力与交换空间。",
+  "englishSummary": "Inspect memory pressure and swap.",
+  "keywords": [
+    "内存压力",
+    "交换空间",
+    "内存不足",
+    "memory pressure",
+    "swap usage"
+  ],
+  "tools": [
+    "memory_pressure",
+    "process_list"
+  ],
+  "guidance": "结合内存压力和进程常驻内存分析，共享内存不能简单累加。"
+}

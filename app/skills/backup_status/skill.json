@@ -1,0 +1,8 @@
+{
+  "name": "Time Machine 备份",
+  "description": "检查备份目标、最近备份和运行状态。",
+  "mode": "安全模式",
+  "tools": [
+    "backup_status"
+  ]
+}

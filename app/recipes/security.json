@@ -1,0 +1,19 @@
+{
+  "id": "security",
+  "version": 1,
+  "name": "系统安全",
+  "englishName": "System security",
+  "summary": "检查防火墙、磁盘加密与系统保护状态。",
+  "englishSummary": "Review firewall, encryption and system protections.",
+  "keywords": [
+    "系统安全",
+    "防火墙",
+    "FileVault",
+    "Gatekeeper",
+    "security check"
+  ],
+  "tools": [
+    "security_status"
+  ],
+  "guidance": "区分未知、部分启用和关闭。只解释现状，不建议关闭系统保护。"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "performance",
+  "version": 1,
+  "name": "电脑卡顿",
+  "englishName": "Computer slow",
+  "summary": "检查 CPU、内存和进程资源占用。",
+  "englishSummary": "Investigate CPU, memory and process usage。",
+  "keywords": [
+    "电脑卡",
+    "很卡",
+    "卡顿",
+    "反应慢",
+    "computer slow",
+    "slow computer",
+    "high cpu"
+  ],
+  "tools": [
+    "system_status",
+    "process_list",
+    "memory_pressure"
+  ],
+  "guidance": "先检查系统指标、进程和内存压力。单次采样只能提供线索，结合历史数据判断持续性。"
+}

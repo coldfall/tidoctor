@@ -392,6 +392,45 @@ func verifyUninstallIntent() {
 
 func verifySkills() throws {
     verifyUninstallIntent()
+    let dnsFailure=NetworkAssessment(localRoute:true,dns:[.failed,.failed],https:[.failed,.failed])
+    precondition(RepairWorkflow.eligible(.refreshDNS,assessment:dnsFailure))
+    precondition(!RepairWorkflow.eligible(.refreshDNS,assessment:NetworkAssessment(localRoute:false,dns:[.failed,.failed],https:[])))
+    precondition(!RepairWorkflow.eligible(.refreshDNS,assessment:NetworkAssessment(localRoute:true,dns:[.failed,.unknown],https:[])))
+    precondition(!RepairWorkflow.eligible(.refreshDNS,assessment:NetworkAssessment(localRoute:true,dns:[.failed,.failed],https:[.passed])))
+    let recipe=DiagnosticRecipe(id:"performance",version:1,name:"电脑卡顿",englishName:"Computer slow",
+        summary:"检查性能",englishSummary:"Check performance",keywords:["电脑卡","卡顿"],
+        tools:[.system,.processes,.memory],guidance:"检查指标并说明限制")
+    precondition(recipe.valid)
+    let battery=DiagnosticRecipe(id:"battery",version:1,name:"电池健康",englishName:"Battery health",
+        summary:"检查电池",englishSummary:"Check battery",keywords:["电池"],tools:[.battery],guidance:"检查电池状态")
+    let available=Set(Diagnostic.allCases)
+    precondition(DiagnosticRecipe.scope(available,recipe:battery,hasNamedDirectory:true) == [.battery])
+    precondition(DiagnosticRecipe.scope(available,recipe:nil) == available)
+    let diskCall=ToolCall(id:"wrong",name:Diagnostic.disk.rawValue,arguments:"{}")
+    do {
+        _=try ConsultationEngine.validate([diskCall],allowed:DiagnosticRecipe.scope(available,recipe:battery))
+        preconditionFailure("Out-of-scope tool accepted")
+    } catch {}
+
+    precondition(DiagnosticRecipe.match("电脑卡顿了",in:[recipe])?.id == recipe.id)
+    precondition(DiagnosticRecipe.command("/performance 电脑很卡",in:[recipe])?.recipe?.id == recipe.id)
+    precondition(DiagnosticRecipe.command("/performance 电脑很卡",in:[recipe])?.question == "电脑很卡")
+    precondition(DiagnosticRecipe.command("/missing",in:[recipe])?.recipe == nil)
+    precondition(DiagnosticRecipe.command("普通问题",in:[recipe]) == nil)
+    let encoded=try JSONEncoder().encode(recipe)
+    let decoded=try RecipeStore.decode(encoded)
+    precondition(decoded == recipe)
+    let reference=RecipeReference(recipe)
+    let record=Record(tool:.slow,title:"检查一下",result:"完成",recipe:reference,recipeExecuted:true)
+    let restored=try JSONDecoder().decode(Record.self,from:JSONEncoder().encode(record))
+    precondition(restored.recipe == reference && restored.recipeExecuted == true)
+    let legacy=Data(#"{"id":"00000000-0000-0000-0000-000000000001","date":0,"tool":"卡顿排查","title":"检查一下","result":"完成","files":[]}"#.utf8)
+    let old=try JSONDecoder().decode(Record.self,from:legacy)
+    precondition(old.recipe == nil && old.recipeExecuted == nil)
+
+    let invalidRecipe=DiagnosticRecipe(id:"../bad",version:1,name:"测试",englishName:"Test",
+        summary:"测试",englishSummary:"Test",keywords:["测试"],tools:[.directory],guidance:"测试")
+    precondition(!invalidRecipe.valid)
     let capabilities = SkillLibrary.officialCapabilities()
     precondition(Set(capabilities.keys) == Set(Diagnostic.allCases))
     precondition(capabilities[.startup]?.contains("## 何时调用") == true)

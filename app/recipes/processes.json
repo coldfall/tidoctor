@@ -1,0 +1,21 @@
+{
+  "id": "processes",
+  "version": 1,
+  "name": "异常进程",
+  "englishName": "Process usage",
+  "summary": "排查 CPU 和内存占用较高的进程。",
+  "englishSummary": "Investigate high CPU and memory usage by processes.",
+  "keywords": [
+    "异常进程",
+    "进程占用",
+    "高CPU",
+    "高内存进程",
+    "high cpu process",
+    "resource usage"
+  ],
+  "tools": [
+    "process_list",
+    "system_status"
+  ],
+  "guidance": "进程名称和单次采样不能证明异常。不要声称已终止进程。"
+}

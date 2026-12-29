@@ -1,0 +1,8 @@
+{
+  "name": "打印机故障",
+  "description": "检查打印机状态与队列任务数量。",
+  "mode": "安全模式",
+  "tools": [
+    "printer_status"
+  ]
+}

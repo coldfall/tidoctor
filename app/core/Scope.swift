@@ -26,6 +26,8 @@ enum ComputerScope {
         func any(_ terms:String...) -> Bool {terms.contains(where:q.contains)}
         func matches(_ pattern:String)->Bool {q.range(of:pattern,options:.regularExpression) != nil}
         let computerContext=any("电脑","笔记本","台式机","mac","windows","系统","cpu","gpu","显卡","内存","风扇","散热","驱动","卡顿","死机","报错","蓝屏","黑屏","发热","温度","电池")
+        // A previous computer conversation cannot authorize unrelated requests.
+        if !computerContext && any("天气","下雨","天气预报","足球比赛") {return .denied}
         let failure=any("报错","崩溃","闪退","卡顿","卡死","死机","无法启动","打不开","失败","太慢","蓝屏","黑屏","占用过高","内存不足","显存不足","不响应","卡住","发热")
         // Only requests to generate content are disabled. Questions about a
         // generation feature or its failures can still be diagnosed.

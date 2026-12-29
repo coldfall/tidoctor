@@ -1,0 +1,20 @@
+{
+  "id": "storage",
+  "version": 1,
+  "name": "磁盘空间",
+  "englishName": "Disk space",
+  "summary": "定位空间占用和主要目录。",
+  "englishSummary": "Identify major storage usage.",
+  "keywords": [
+    "磁盘空间",
+    "空间不足",
+    "占用空间",
+    "清理空间",
+    "disk space",
+    "storage full"
+  ],
+  "tools": [
+    "disk_summary"
+  ],
+  "guidance": "先检查磁盘占用。仅在用户明确指定目录或要求深入统计时进一步使用可用的目录检查工具。区分数据与缓存，不删除文件。"
+}

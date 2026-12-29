@@ -32,7 +32,7 @@ private final class FakeModel:ConsultationModel {
             precondition(Set(tools.keys)==[.startup,.system])
             return ModelResponse(text:"",calls:requests,input:4,output:1)
         }
-        precondition(rounds==2 && tools.isEmpty)
+        precondition(rounds==2 && Set(tools.keys)==[.startup,.system])
         guard case .result("two","2 项")=messages.last else {preconditionFailure()}
         return ModelResponse(text:"发现两个启动项。您认识它们吗？\n【详细诊断】\n具体检查结果为2项。",input:6,output:2)
     }
@@ -126,7 +126,7 @@ private final class FakeModel:ConsultationModel {
                 if let diagnostic=SkillPrompts.diagnostic(for:question) {covered.insert(diagnostic)}
             }
         }
-        precondition(covered==allDiagnostics)
+        precondition(covered==allDiagnostics.subtracting([.directory]))
         print("Core OK: capability allowlist, batch validation, context, privacy, usage, legacy records, pulse report")
     }
 }

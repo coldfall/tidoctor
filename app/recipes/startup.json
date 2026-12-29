@@ -1,0 +1,21 @@
+{
+  "id": "startup",
+  "version": 1,
+  "name": "开机启动",
+  "englishName": "Startup items",
+  "summary": "检查登录项和后台服务。",
+  "englishSummary": "Review login and background items.",
+  "keywords": [
+    "开机太慢",
+    "开机很慢",
+    "启动项",
+    "登录项",
+    "startup items",
+    "slow startup"
+  ],
+  "tools": [
+    "startup_items",
+    "system_status"
+  ],
+  "guidance": "检查登录项与后台服务，解释可能影响。关闭项目须走客户端独立执行确认流程。"
+}

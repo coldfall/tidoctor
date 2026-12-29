@@ -6,6 +6,7 @@ struct MacDiagnostics:DiagnosticSource {
     let trend:String?
     var archive:String?=nil
     let platform="macOS"
+    let networkClinic=NetworkClinic()
     var guidance:String {
         var text="传统登录项不等于全部后台项目，不要凭空断言权限不足。具体登录应用名称由客户端在回答下方显示。避免声称系统设置能列出所有启动项。"
         if let archive,!archive.isEmpty {text+="以下是本机最近一次本地把脉的摘要，数据带采集时间，可作为背景参考；涉及当前实时状态仍须调用工具。\n"+archive}
@@ -25,10 +26,17 @@ struct MacDiagnostics:DiagnosticSource {
         case .processes:return MacHealth.processes()
         case .memory:return MacHealth.memory()
         case .io:return MacHealth.diskIO()
-        case .network:return MacHealth.network()
+        case .network:
+            let report=await networkClinic.inspect()
+            return DiagnosticResult(summary:MacHealth.network().summary+"\n"+report.summary)
         case .battery:return MacHealth.battery()
         case .crashes:return MacHealth.crashes()
         case .security:return DiagnosticResult(summary:SecurityReport.read().summary)
+        case .printers:return MacMaintenance.printers()
+        case .backup:return MacMaintenance.backup()
+        case .updates:return MacMaintenance.updates()
+        case .wifi:return MacMaintenance.wifi()
+        case .vpn:return MacMaintenance.vpn()
         case .apps:return installedApplicationInventory()
         case .directory:return DiagnosticResult(summary:"指定目录检查需要路径。")
         case .system:return DiagnosticResult(summary:status)

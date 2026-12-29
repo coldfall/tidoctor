@@ -18,6 +18,8 @@ struct Record: Identifiable, Codable {
     var diagnosis:String?
     var pulseReport:PulseReport?
     var diskScanCompleted:Bool?
+    var recipe:RecipeReference?
+    var recipeExecuted:Bool?
     var displayDiagnosis:String? {
         let clean=(diagnosis ?? "").replacingOccurrences(of:#" · 用量 [0-9]+ Token(?=\s|$)"#,with:"",options:.regularExpression)
             .replacingOccurrences(of:#"(?m)^用量 [0-9]+ Token\s*$"#,with:"",options:.regularExpression)
@@ -27,10 +29,12 @@ struct Record: Identifiable, Codable {
     }
     var startupExecutionOffered: Bool?
     var suggestsLoginSettings: Bool {
-        let question = title.lowercased()
-        return tool == .boot && ["登录项", "登陆项", "启动项", "自启", "开机启动", "登录启动", "login items"].contains(where: question.contains)
+        let answer = (result + " " + (diagnosis ?? "")).lowercased()
+        let settings = ["系统设置", "system settings", "system preferences"]
+        let startup = ["登录项", "登陆项", "启动项", "自启", "开机启动", "登录启动", "login items"]
+        return settings.contains(where:answer.contains) && startup.contains(where:answer.contains)
     }
-    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence,diagnosis,pulseReport,diskScanCompleted,startupExecutionOffered}
+    enum CodingKeys:String,CodingKey {case id,date,tool,title,result,provider,localDetails,evidence,diagnosis,pulseReport,diskScanCompleted,startupExecutionOffered,recipe,recipeExecuted}
 }
 
 struct Consultation:Identifiable {

@@ -1,0 +1,8 @@
+{
+  "name": "系统更新",
+  "description": "查询 macOS 可用更新。",
+  "mode": "安全模式",
+  "tools": [
+    "update_status"
+  ]
+}

@@ -108,6 +108,18 @@ final class ChatText:NSTextView {
     }
     override func didChangeText(){super.didChangeText();state?.editorDidChange(string)}
     override func keyDown(with e:NSEvent){
+        if let state, state.slashVisible, !hasMarkedText(),
+           e.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty {
+            switch e.keyCode {
+            case 125:state.moveSlash(1);return
+            case 126:state.moveSlash(-1);return
+            case 53:state.slashDismissed=true;return
+            case 36,76,48:
+                if state.selectSlash(){return}
+                if e.keyCode==48{return}
+            default:break
+            }
+        }
         if [36,76].contains(e.keyCode), !hasMarkedText() {
             if e.modifierFlags.contains(.shift){insertNewline(nil)}else{state?.submit()}
         }else{super.keyDown(with:e)}

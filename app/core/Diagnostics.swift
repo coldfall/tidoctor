@@ -7,6 +7,8 @@ enum Diagnostic:String,CaseIterable,Codable {
     case processes="process_list", memory="memory_pressure", io="disk_io", apps="app_inventory"
     case network="network_status", battery="battery_status", crashes="crash_logs"
     case security="security_status", directory="directory_inspect"
+    case printers="printer_status", backup="backup_status", updates="update_status"
+    case wifi="wifi_status", vpn="vpn_status"
 
     var title:String {
         switch self {
@@ -23,6 +25,11 @@ enum Diagnostic:String,CaseIterable,Codable {
         case .security:return "系统安全状态"
         case .apps:return "已安装应用与时间线索"
         case .directory:return "指定目录只读检查"
+        case .printers:return "打印机与队列"
+        case .backup:return "Time Machine 备份状态"
+        case .updates:return "系统更新状态"
+        case .wifi:return "Wi-Fi 状态"
+        case .vpn:return "VPN 状态"
         }
     }
 }

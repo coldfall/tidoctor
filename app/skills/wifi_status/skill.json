@@ -1,0 +1,8 @@
+{
+  "name": "Wi-Fi 排查",
+  "description": "检查 Wi-Fi 硬件电源状态。",
+  "mode": "安全模式",
+  "tools": [
+    "wifi_status"
+  ]
+}

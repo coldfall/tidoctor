@@ -1,0 +1,20 @@
+{
+  "id": "network",
+  "version": 2,
+  "name": "网络故障",
+  "englishName": "Network problems",
+  "summary": "检查网络接口、DNS 和固定 HTTPS 站点，符合条件时可确认刷新 DNS。",
+  "englishSummary": "Check network interfaces, DNS and fixed HTTPS targets; offer a confirmed DNS refresh when appropriate.",
+  "keywords": [
+    "网络连接",
+    "网络故障",
+    "网络有问题",
+    "wifi",
+    "wi-fi",
+    "network connection"
+  ],
+  "tools": [
+    "network_status"
+  ],
+  "guidance": "依据本机网络状态、固定域名 DNS 和 HTTPS 探测结果区分故障。探测失败可能由网络策略引起。仅在客户端提供修复方案时说明可确认刷新 DNS；不要宣称已修复。"
+}

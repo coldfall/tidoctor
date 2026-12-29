@@ -1,0 +1,18 @@
+{
+  "id": "printers",
+  "version": 1,
+  "name": "打印机故障",
+  "englishName": "Printer problems",
+  "summary": "检查打印机状态与队列任务数量。",
+  "englishSummary": "Inspect printer state and queue length.",
+  "keywords": [
+    "打印机",
+    "打印队列",
+    "printer queue",
+    "printer offline"
+  ],
+  "tools": [
+    "printer_status"
+  ],
+  "guidance": "检查队列与打印机状态。未取消任务或重启服务，无法从队列推断物理设备状态。"
+}

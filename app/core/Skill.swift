@@ -13,7 +13,13 @@ enum SkillPrompts {
         (.battery,"电池健康怎么样？"),
         (.crashes,"最近有哪些崩溃记录？"),
         (.history,"昨天的 CPU 占用高吗？"),
-        (.security,"我的电脑安全设置怎么样？")
+        (.security,"我的电脑安全设置怎么样？"),
+        (.apps,"已安装哪些应用？"),
+        (.printers,"打印机队列正常吗？"),
+        (.backup,"Time Machine 最近备份了吗？"),
+        (.updates,"有哪些系统更新？"),
+        (.wifi,"Wi-Fi 状态正常吗？"),
+        (.vpn,"VPN 状态正常吗？")
     ]
     static func batches(available:Set<Diagnostic>)->[[String]] {
         let questions=examples.filter{available.contains($0.0)}.map{$0.1}

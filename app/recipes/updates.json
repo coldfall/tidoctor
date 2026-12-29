@@ -1,0 +1,18 @@
+{
+  "id": "updates",
+  "version": 1,
+  "name": "系统更新",
+  "englishName": "System updates",
+  "summary": "查询 macOS 可用更新。",
+  "englishSummary": "Check available macOS updates.",
+  "keywords": [
+    "系统更新",
+    "更新失败",
+    "macOS 更新",
+    "software update"
+  ],
+  "tools": [
+    "update_status"
+  ],
+  "guidance": "仅查询更新列表，不安装更新。查询失败时说明可能的网络或系统限制。"
+}

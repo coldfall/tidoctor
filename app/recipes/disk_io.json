@@ -1,0 +1,19 @@
+{
+  "id": "disk_io",
+  "version": 1,
+  "name": "磁盘读写",
+  "englishName": "Disk activity",
+  "summary": "检查短时磁盘读写活动。",
+  "englishSummary": "Inspect short-term disk activity.",
+  "keywords": [
+    "磁盘读写",
+    "磁盘IO",
+    "磁盘 I/O",
+    "disk i/o",
+    "disk activity"
+  ],
+  "tools": [
+    "disk_io"
+  ],
+  "guidance": "短时采样无法证明持续瓶颈。说明采样限制，结合系统负载解释。"
+}

@@ -1,0 +1,19 @@
+{
+  "id": "crashes",
+  "version": 2,
+  "name": "应用崩溃",
+  "englishName": "App crashes",
+  "summary": "检查近期应用崩溃记录和线索。",
+  "englishSummary": "Inspect recent application crash reports.",
+  "keywords": [
+    "闪退",
+    "应用崩溃",
+    "软件崩溃",
+    "app crash",
+    "keeps crashing"
+  ],
+  "tools": [
+    "crash_logs"
+  ],
+  "guidance": "检查近期崩溃记录，按用户指定应用筛选。记录不足时说明限制，不将时间关联当作根因。"
+}

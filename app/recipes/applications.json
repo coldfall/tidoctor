@@ -1,0 +1,19 @@
+{
+  "id": "applications",
+  "version": 1,
+  "name": "应用管理",
+  "englishName": "Application inventory",
+  "summary": "检查已安装应用及其版本线索。",
+  "englishSummary": "Review installed applications and versions.",
+  "keywords": [
+    "已安装应用",
+    "应用清单",
+    "安装了哪些软件",
+    "应用版本",
+    "installed apps"
+  ],
+  "tools": [
+    "app_inventory"
+  ],
+  "guidance": "只分析问题涉及的应用。加入日期是索引线索，不等同于安装时间。卸载需走单独确认流程。"
+}

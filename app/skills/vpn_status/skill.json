@@ -1,0 +1,8 @@
+{
+  "name": "VPN 排查",
+  "description": "检查系统 VPN 连接状态。",
+  "mode": "安全模式",
+  "tools": [
+    "vpn_status"
+  ]
+}

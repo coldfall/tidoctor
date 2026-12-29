@@ -26,6 +26,7 @@ struct Preferences:View {
     @State private var checking=false
     @State private var result=""
     @State private var notes=false
+    @State private var recipes=false
     let build=Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
     var feed:URL? {
         guard let text=Bundle.main.infoDictionary?["TaiUpdateFeed"] as? String,
@@ -99,6 +100,12 @@ struct Preferences:View {
                     if !problem.isEmpty {Text(problem).foregroundStyle(.orange)}
                     Button("在系统设置中查看登录项 ↗"){SMAppService.openSystemSettingsLoginItems()}.buttonStyle(.plain).foregroundStyle(jade)
                     Divider()
+                    HStack {
+                        Label("验方",systemImage:"list.bullet.rectangle").font(.headline)
+                        Spacer()
+                        Button("管理验方…"){recipes=true}
+                    }
+                    Divider()
                     HStack{
                         Label("软件更新",systemImage:"arrow.triangle.2.circlepath").font(.headline)
                         Spacer()
@@ -111,12 +118,13 @@ struct Preferences:View {
                     Divider()
                     Label("关于我们",systemImage:"info.circle").font(.headline)
                     Text("钛医院是一款电脑管家，帮助您了解电脑状态，通过问答排查使用中遇到的问题。").lineSpacing(4)
-                    Text("本机监控数据保存在这台 Mac 上。文字问诊在本机保存，可在问诊记录中清空。使用所选模型，将本次问题、同次问诊最近 4 轮中的云端对话及按需统计发送至模型服务。启动项详细名单仅保存在本机。按需发送进程名称与占用、崩溃报告应用名和类型等摘要，附件只供预览，不执行清理。").foregroundStyle(.secondary).lineSpacing(4)
+                    Text("本机监控数据保存在这台 Mac 上。文字问诊在本机保存，可在问诊记录中清空。使用所选模型，将本次问题、同次问诊最近 4 轮中的云端对话及按需统计发送至模型服务。启动项详细名单仅保存在本机。按需发送进程名称与占用、崩溃报告应用名和类型等摘要，附件只供预览，不执行清理。网络诊断会对 example.com 和 apple.com 进行 DNS 解析，并向 example.com 和 www.apple.com 发起 HTTPS 探测。").foregroundStyle(.secondary).lineSpacing(4)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(24)
           }.frame(maxWidth:720).background(.white,in:RoundedRectangle(cornerRadius:16))
            .overlay(RoundedRectangle(cornerRadius:16).stroke(jade.opacity(0.15)))
            .padding(28).frame(maxWidth:.infinity)
         }
+         .sheet(isPresented:$recipes){RecipeManager()}
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in status=SMAppService.mainApp.status}
          .onReceive(NotificationCenter.default.publisher(for:NSWindow.didBecomeKeyNotification)){_ in status=SMAppService.mainApp.status}
     }

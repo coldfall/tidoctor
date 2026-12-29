@@ -1,0 +1,20 @@
+{
+  "id": "battery",
+  "version": 1,
+  "name": "电池健康",
+  "englishName": "Battery health",
+  "summary": "检查电池状态和健康信息。",
+  "englishSummary": "Inspect battery condition and health.",
+  "keywords": [
+    "电池健康",
+    "电池不耐用",
+    "掉电快",
+    "电池异常",
+    "battery health",
+    "battery drain"
+  ],
+  "tools": [
+    "battery_status"
+  ],
+  "guidance": "检查电池状态，区分测量数据与可能原因。缺少电池或数据时明确说明。"
+}
